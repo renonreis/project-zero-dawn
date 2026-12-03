@@ -11,6 +11,7 @@ One row per project managed through Zero Dawn. Pointers only: each project's sta
 | renon.dev | [renonreis/renon.dev](https://github.com/renonreis/renon.dev) | private | personal site (brownfield, PHP, WordPress) | tbd | paused | Audit done; to be replaced by renon-dev at launch | n/a | 2026-11-20 |
 | renon-dev | [renonreis/renon-dev](https://github.com/renonreis/renon-dev) | public | personal site (greenfield, static, EN + PT) | Alpha | in-progress | Features 1 to 4 done (3: bilingual content, verified 2026-11-21); next: 5. Layout & motion foundation (`/architect`) | Paper | 2026-11-21 |
 | English Skills (live voice tutor) | [renonreis/english-skills](https://github.com/renonreis/english-skills) | public | product (greenfield, macOS, local voice) | Alpha | in-progress | 1. Stack & architecture done (spec 0001 Accepted); next: 2. Coding standards & tooling (`/audit`) | Paper | 2026-12-03 |
+| resume-ai | [renonreis/resume-ai](https://github.com/renonreis/resume-ai) | private | tool (greenfield, self hosted Reactive Resume on a VPS, agent driven via MCP) | Beta (GA on infra) | planned | Scoped 2026-12-03; next: 1. Deploy topology & hardening (`/architect`) | n/a | 2026-12-03 |
 
 ## Columns
 
