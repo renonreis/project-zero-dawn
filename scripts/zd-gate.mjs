@@ -118,6 +118,15 @@ export function normalizeGlob(pattern) {
   return dir ? `${p}/**` : p;
 }
 
+/** Exceptions only ever narrow a guard, so they keep the stricter rules: "dir/" anchors to the root and plain path.matchesGlob skips dot names. */
+export function normalizeExceptGlob(pattern) {
+  let p = pattern.trim();
+  if (p.endsWith("/")) p += "**";
+  if (p.startsWith("/")) return p.slice(1);
+  if (!p.slice(0, -1).includes("/") && !p.startsWith("**")) return `**/${p}`;
+  return p;
+}
+
 /** path.matchesGlob, but "*" and "**" also match names that start with a dot, as in gitignore. Never matches less than path.matchesGlob. */
 export function matchesGlob(file, glob) {
   const undot = (s) => s.split("/").map((seg) => (seg.startsWith(".") ? DOT + seg.slice(1) : seg)).join("/");
@@ -161,7 +170,7 @@ export function compileConfig(raw) {
     ids.add(id);
     if (a.onTouch !== "block" && a.onTouch !== "approve") throw new GateError(`${w}.onTouch must be "block" or "approve".`);
     const paths = list(a.paths, `${w}.paths`).map((g, j) => normalizeGlob(str(g, `${w}.paths[${j}]`)));
-    const except = list(a.except, `${w}.except`).map((g, j) => normalizeGlob(str(g, `${w}.except[${j}]`)));
+    const except = list(a.except, `${w}.except`).map((g, j) => normalizeExceptGlob(str(g, `${w}.except[${j}]`)));
     const content = list(a.content, `${w}.content`).map((r, j) => {
       const rw = `${w}.content[${j}]`;
       const name = str(r?.name, `${rw}.name`);
@@ -360,6 +369,7 @@ export function check(cwd, { base: baseArg, riskPath } = {}) {
   };
 
   const matches = (globs, file) => globs.some((g) => matchesGlob(file, g));
+  const excepted = (globs, file) => globs.some((g) => path.matchesGlob(file, g));
   const areas = [];
   for (const area of config.areas) {
     const findings = [];
@@ -372,11 +382,11 @@ export function check(cwd, { base: baseArg, riskPath } = {}) {
         if (!seen.has(key)) { seen.add(key); findings.push(f); }
       };
       for (const file of (filesBy.get(c.hash) ?? "").split("\n").filter(Boolean).map(unquotePath)) {
-        if (matches(area.paths, file) && !matches(area.except, file)) add({ commit: c.short, file, rule: "guarded path" });
+        if (matches(area.paths, file) && !excepted(area.except, file)) add({ commit: c.short, file, rule: "guarded path" });
       }
       if (area.content.length) {
         for (const a of c.addedLines ?? parseAddedLines(linesBy.get(c.hash) ?? "")) {
-          if (matches(area.except, a.file)) continue;
+          if (excepted(area.except, a.file)) continue;
           const rule = area.content.find((r) => r.regex.test(a.text));
           if (rule) add({ commit: c.short, file: a.file, line: a.line, rule: rule.name, stillInFinalTree: finalTree.has(`${a.file}\n${a.text}`) });
         }

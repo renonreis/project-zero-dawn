@@ -338,6 +338,17 @@ test("regression: secret paths inside dot folders block", () => {
   } finally { t.cleanup(); }
 });
 
+test("regression: exceptions never widen, so dot named files they skipped before are still scanned", () => {
+  const t = repo();
+  try {
+    t.commit("dot pub files", { ".env.pub": `k="${FAKE_KEY}"\n`, ".config/x.pub": `k="${FAKE_KEY}"\n`, ".ssh/id_rsa.pub": `k="${FAKE_KEY}"\n` });
+    const r = check(t.dir, { base: "main" });
+    assert.equal(r.code, 2);
+    const files = new Set(area(r, "secrets").findings.map((f) => f.file));
+    for (const f of [".env.pub", ".config/x.pub", ".ssh/id_rsa.pub"]) assert.ok(files.has(f), `${f} is scanned`);
+  } finally { t.cleanup(); }
+});
+
 test("regression: a content line that looks like a file header does not hide later lines", () => {
   const t = repo();
   try {
