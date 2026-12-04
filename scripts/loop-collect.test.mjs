@@ -331,3 +331,21 @@ test("retro: an external repo carries only counts and verdicts (AC-13)", () => {
   assert.equal(e.projects[0].verify.unparsed, 1);
   assert.equal(e.projects[0].gate.count, 1);
 });
+
+test("retro: a review file counts once when the time zone moves between runs (AC-9)", () => {
+  const tz = process.env.TZ;
+  try {
+    const w = world([["P", "me/p", "in-progress"]], hub({ files: { "docs/reviews/2026-11-24-verify-x.md": "**Verdict**: PASS\n" } }));
+    process.env.TZ = "Pacific/Auckland";
+    w.deps.now = () => new Date("2026-11-24T16:00:00Z");
+    assert.equal(w.start("retro").projects[0].verify.count, 1);
+    w.finish();
+    process.env.TZ = "America/Sao_Paulo";
+    w.deps.now = () => new Date("2026-12-01T16:00:00Z");
+    const e = w.start("retro");
+    assert.equal(e.reviewDays.from, "2026-11-25");
+    assert.equal(e.projects[0].verify.count, 0);
+  } finally {
+    if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz;
+  }
+});

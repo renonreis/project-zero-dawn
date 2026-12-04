@@ -178,11 +178,15 @@ const NO = (why) => ({ evidence: "no evidence", why });
 export function retroWindow(state, now) {
   const end = now.getTime();
   const last = state ? Date.parse(state.windowEnd ?? state.finishedAt) : null;
-  if (last === null) return { start: iso(end - 7 * DAY), end: iso(end) };
+  const win = (start, gap) => {
+    // Review files are dated by day: start at the day the last run stopped before, so a time zone change cannot count a day twice.
+    const before = localDay(end);
+    const from = !gap && state?.reviewBefore ? state.reviewBefore : localDay(start);
+    return { start: iso(start), end: iso(end), days: { from: from < before ? from : before, before }, ...(gap ? { gap } : {}) };
+  };
+  if (last === null) return win(end - 7 * DAY);
   const oldest = end - CAPS.retroDays * DAY;
-  return last >= oldest
-    ? { start: iso(last), end: iso(end) }
-    : { start: iso(oldest), end: iso(end), gap: { from: iso(last), to: iso(oldest) } };
+  return last >= oldest ? win(last) : win(oldest, { from: iso(last), to: iso(oldest) });
 }
 
 /** Exit kind and areas from a gate log (AC-10). Finding lines are indented, so file names cannot fake a match. */
@@ -276,7 +280,7 @@ export function parseReview(kind, text) {
 }
 
 function reviewEvidence(repo, own, branch, pulls, win, deps) {
-  const [from, to] = [localDay(win.start), localDay(win.end)];
+  const { from, before: to } = win.days;
   let seen;
   try {
     const refs = [branch, ...pulls.filter((p) => p.open || (p.merged && p.merged >= win.start && p.merged <= win.end)).map((p) => p.head)];
@@ -485,25 +489,27 @@ export function start({ loop, run: runArg, cwd, state: stateArg, registry }, dep
   const common = { loop, startedAt: iso(now), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, liveProjects: live.length };
   let evidence;
   let heads = {};
+  let reviewBefore;
   if (loop === "nightly") {
     const n = nightly(rows, login, state, runDir, now, deps);
     heads = n.heads;
     evidence = { ...common, quiet: n.quiet, projects: n.projects, leftOut: n.leftOut, skippedRows: rows.filter((r) => !live.includes(r)).map((r) => r.project), caps: CAPS };
   } else {
     const window = retroWindow(state, now);
+    reviewBefore = window.days.before;
     const projects = covered.map((r) => retroProject(r, login, window, deps));
     const reports = existsSync(path.join(stateDir, "reports")) ? readdirSync(path.join(stateDir, "reports")).filter((f) => /^retro-\d{8}T\d{6}Z\.md$/.test(f)).sort() : [];
     const active = (p) => p.gate.count || (Array.isArray(p.gate.approvals) ? p.gate.approvals.length : p.gate.approvals?.count) || [p.verify, p.review].some((s) => s.count || (Array.isArray(s.unparsed) ? s.unparsed.length : s.unparsed));
     evidence = {
       ...common,
       window,
-      reviewDays: { from: localDay(window.start), before: localDay(window.end) },
+      reviewDays: window.days,
       quiet: !projects.some(active),
       previousReport: reports.length ? path.join(stateDir, "reports", reports.at(-1)) : null,
       projects,
     };
   }
-  writeJson(path.join(runDir, "start.json"), { version: 1, ...common, stateDir, cwd: path.resolve(cwd), repos: covered.map((r) => r.repo), fingerprint: print, heads, previousHeads: state?.heads ?? {} });
+  writeJson(path.join(runDir, "start.json"), { version: 1, ...common, stateDir, cwd: path.resolve(cwd), repos: covered.map((r) => r.repo), fingerprint: print, heads, ...(reviewBefore ? { reviewBefore } : {}), previousHeads: state?.heads ?? {} });
   writeJson(path.join(runDir, "evidence.json"), evidence);
   return evidence;
 }
@@ -532,7 +538,7 @@ export function finish({ run: runArg, report }, deps = realDeps()) {
     mkdirSync(reports, { recursive: true });
     writeFileSync(target, readFileSync(report), { flag: "wx", mode: 0o600 });
     writeJson(path.join(s.stateDir, `${s.loop}.json`), {
-      version: 1, loop: s.loop, finishedAt: iso(at), windowEnd: s.startedAt, heads: { ...s.previousHeads, ...s.heads },
+      version: 1, loop: s.loop, finishedAt: iso(at), windowEnd: s.startedAt, ...(s.reviewBefore ? { reviewBefore: s.reviewBefore } : {}), heads: { ...s.previousHeads, ...s.heads },
     });
   } catch (e) {
     throw new LoopError(`could not save: ${oneLine(e)}`);
