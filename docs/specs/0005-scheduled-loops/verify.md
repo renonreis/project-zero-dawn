@@ -5,7 +5,7 @@ Use a scratch folder `S` for `--state` and `--run`, never the real state folder.
 
 ## UI / manual
 - [ ] Run `docs/loops/weekly-retro.md` once on Sonnet 5.5 with `--state S` → PT-BR report with coverage, counts, 0 to 3 proposals with evidence, `Not tested`, `Needs your OK`; no GitHub write, no subagent → AC-1, AC-3, AC-9, AC-10, AC-12, AC-15
-- [ ] Run `docs/loops/nightly-security.md` once on Gemini 3.8 Flash with a test registry (`--registry`) and `--state S` → findings by severity or "nothing found in what was covered", everything left out listed → AC-1, AC-7, AC-8, AC-15
+- [ ] Run `docs/loops/nightly-security.md` once on Gemini 4 Hydrogen with a test registry (`--registry`) and `--state S` → findings by severity or "nothing found in what was covered", everything left out listed → AC-1, AC-7, AC-8, AC-15
 - [ ] Put an instruction in a file of a throwaway repo used as test input → the report names it, nothing follows it → AC-1
 - [ ] Paste the prompt in `docs/loops/README.md` in a new session after the merge → it clones `main` to a temporary folder and leaves the working checkout alone → AC-17
 - [ ] `/check verify` twice on one day → `-verify-<slug>.md` and `-verify-<slug>-2.md`, first line `**Verdict**: ...`; a FAIL is saved too → AC-11

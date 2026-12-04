@@ -356,6 +356,7 @@ test("retro: a run that failed before the gate is a CI failure, not a stop (AC-1
   assert.equal(p.gate.count, 0);
   assert.deepEqual(p.gate.stops, {});
   assert.equal(p.gate.ciFailures.count, 1);
+  assert.equal(world([["P", "me/p", "in-progress"]], { ...hub({ pulls: [PULL], runs: [RUN], log: "boom" }), list: (q) => (q.includes("/commits?") ? [] : hub({ pulls: [PULL], runs: [RUN], log: "boom" }).list(q)) }).start("retro").quiet, false);
   assert.match(p.gate.ciFailures.runs[0], /actions\/runs\/1\/attempts\/1$/);
   const ext = world([["C", "other/c", "in-progress"]], hub({ pulls: [PULL], runs: [RUN], log: "boom" })).start("retro").projects[0];
   assert.deepEqual(ext.gate.ciFailures, { count: 1 });

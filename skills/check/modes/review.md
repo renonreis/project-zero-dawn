@@ -6,7 +6,7 @@ The `review` mode of `/check`: a senior code review, before merge, on a differen
 
 Your role: the senior reviewer with fresh eyes, the one who didn't write the code. Read the diff for what it actually does, not what it was meant to do; rank findings by the harm they'd cause in production. The one rule that never bends: the review runs on a different model than wrote the code, because a model reviewing its own output shares its blind spots. Write severity ranked findings.
 
-- Different provider first: when your harness can delegate to another provider (T3 Code), the review runs on a strong model from a different family (Gemini on Antigravity, else GPT OSS there). Else a subagent on the contrasting Claude model.
+- Different provider first: when your harness can delegate to another provider (T3 Code), the review runs on a strong model from a different family (Gemini on Antigravity). Else a subagent on the contrasting Claude model.
 - Read only on code: produces findings, never edits the code under review.
 
 Owns review findings (`docs/reviews/`). Does not write code, tests, specs, or the `AGENTS.md`/`CLAUDE.md` context files.
@@ -38,7 +38,7 @@ Any Agent Skills client on macOS, Linux, or Windows:
 
 Do not rely on self-introspection or the "You are powered by…" system prompt line (written at session start, stale the moment the user switches with `/model`): the model cannot reliably name itself. Detect from durable config, then confirm.
 
-**1a: Detect the author model (best effort).** The author model is whatever is generating code in this session. Using your file tools, read `ANTHROPIC_MODEL` from the env if set, and check `.claude/settings.local.json`, `.claude/settings.json`, and the user-level `.claude/settings.json` in the home directory for a `"model"` value. Map ids to families: `claude-opus-*` → `opus`, `claude-sonnet-*` → `sonnet`, `claude-haiku-*` → `haiku`, `claude-fable-*` → `fable`. Use the system-prompt value only as a last-resort weak hint, possibly stale.
+**1a: Detect the author model (best effort).** The author model is whatever is generating code in this session. Using your file tools, read `ANTHROPIC_MODEL` from the env if set, and check `.claude/settings.local.json`, `.claude/settings.json`, and the user-level `.claude/settings.json` in the home directory for a `"model"` value. Map ids to families: `claude-opus-*` → `opus`, `claude-sonnet-*` → `sonnet`, `claude-haiku-*` → `haiku`, `claude-fable-*` → `fable`. Then read the branch's commit messages: any `Authored-on: antigravity/gemini-*` trailer makes the author `gemini` (spec 0002, review inverted), whatever the session says. Use the system-prompt value only as a last-resort weak hint, possibly stale.
 
 **1b: Confirm the author model (one question).** A wrong guess silently reviews code with the same model and defeats the skill, so confirm before spawning. Pre-select the detected family as the recommended option. Present via your agent's interactive option picker (`AskUserQuestion` on Claude Code), or as plain-text options with the same choices if it has none:
 
@@ -56,7 +56,7 @@ Do not rely on self-introspection or the "You are powered by…" system prompt l
 
 Skip the question only when detection was unambiguous and the user passed an explicit `with <model>` reviewer override (the override settles which model reviews). Otherwise ask.
 
-**1c0: Another provider first.** If your harness can delegate to another provider (T3 Code: `delegate_task`, choices from `orchestrator_capabilities`), pick the strongest model from a family different from the author (Gemini on Antigravity recommended, else GPT OSS there), run Step 4 as that delegated task with the same prompt, read only on code, and skip 1c. Otherwise:
+**1c0: Another provider first.** Author `gemini`: skip this step and use 1c. Otherwise, if your harness can delegate to another provider (T3 Code: `delegate_task`, choices from `orchestrator_capabilities`), pick the strongest model from a family different from the author (Gemini on Antigravity recommended), run Step 4 as that delegated task with the same prompt, read only on code, and skip 1c. Otherwise:
 
 **1c: Map to the contrasting Claude reviewer.** No API keys, no external setup; a subagent spawns a different-model reviewer and that model does the review:
 
@@ -66,6 +66,7 @@ Skip the question only when detection was unambiguous and the user passed an exp
 | `sonnet` | `opus` |
 | `fable` | `opus` |
 | `haiku` | `sonnet` |
+| `gemini` | `opus` (on Claude, never Antigravity; no quota → wait or `Same model`) |
 
 Rules:
 - The reviewer must never be the same family as the author, the one invariant this skill exists to guarantee.

@@ -516,7 +516,7 @@ export function start({ loop, run: runArg, cwd, state: stateArg, registry }, dep
     reviewBefore = state?.reviewBefore > window.days.before ? state.reviewBefore : window.days.before;
     const projects = covered.map((r) => retroProject(r, login, window, deps));
     const reports = existsSync(path.join(stateDir, "reports")) ? readdirSync(path.join(stateDir, "reports")).filter((f) => /^retro-\d{8}T\d{6}Z\.md$/.test(f)).sort() : [];
-    const active = (p) => p.gate.count || (Array.isArray(p.gate.approvals) ? p.gate.approvals.length : p.gate.approvals?.count) || [p.verify, p.review].some((s) => s.count || (Array.isArray(s.unparsed) ? s.unparsed.length : s.unparsed));
+    const active = (p) => p.gate.count || p.gate.ciFailures?.count || (Array.isArray(p.gate.approvals) ? p.gate.approvals.length : p.gate.approvals?.count) || [p.verify, p.review].some((s) => s.count || (Array.isArray(s.unparsed) ? s.unparsed.length : s.unparsed));
     evidence = {
       ...common,
       window,

@@ -26,6 +26,6 @@ Loaded in every session on this machine. Keep it short: every line costs tokens 
 ## Models and tools
 - Providers: Claude Pro and Antigravity only; never GitHub Copilot. Routing, fallbacks, and IDs: https://github.com/renonreis/project-zero-dawn/blob/main/docs/specs/0002-model-routing.md (apply when launching or delegating).
 - Claude Pro writes: Opus for `/scope`, `/architect`, `/debug`; Sonnet for `/develop`, `/test`, `/check verify`, `/audit`, `/sync` (`/develop` on Opus for critical specs or after two failed verifies).
-- Antigravity reviews and drafts: spec cross check and `/check review` on Gemini 3.8 Flash, else GPT OSS 120B; `/document` on Gemini 3.8 Flash.
+- Antigravity reviews and drafts on Gemini 4 Hydrogen: spec cross check, `/check review`, `/document`. Without Claude Pro quota, authoring falls back to Gemini 4 Hydrogen and its review runs on Claude.
 - If a skill starts on a model other than its routed one, say so once and offer a relaunch; never block.
 - Paper is the default design tool (Paper MCP); the design system lives there.
