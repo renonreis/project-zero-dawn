@@ -6,7 +6,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { check, normalizeGlob, approvalCommand, jobSummary, compileConfig, workflowYaml } from "./zd-gate.mjs";
+import { check, normalizeGlob, approvalCommand, jobSummary, compileConfig, workflowYaml, INIT_AREAS, matchesGlob } from "./zd-gate.mjs";
 
 const GATE = path.join(path.dirname(fileURLToPath(import.meta.url)), "zd-gate.mjs");
 // Fake key built at runtime so this test file itself never holds a key shaped literal.
@@ -228,13 +228,16 @@ test("merge commits: a key added while resolving a conflict blocks; merging main
 });
 
 test("globs normalize gitignore style", () => {
-  assert.equal(normalizeGlob("global/"), "global/**");
+  assert.equal(normalizeGlob("global/"), "**/global/**");
+  assert.equal(normalizeGlob("/global/"), "global/**");
   assert.equal(normalizeGlob(".env"), "**/.env");
   assert.equal(normalizeGlob("/AGENTS.md"), "AGENTS.md");
   assert.equal(normalizeGlob(".github/workflows/"), ".github/workflows/**");
   assert.equal(normalizeGlob("src/*.ts"), "src/*.ts");
   assert.ok(path.matchesGlob("global/RULES.md", normalizeGlob("global/")));
   assert.ok(path.matchesGlob("apps/web/.env", normalizeGlob(".env")));
+  assert.ok(matchesGlob(".config/.env", normalizeGlob(".env")), "dot folders count, as in gitignore");
+  assert.ok(matchesGlob("a/.envrc", normalizeGlob("{.env,.envrc}")), "never matches less than path.matchesGlob");
 });
 
 test("risk file validation rejects unsafe shapes", () => {
@@ -320,5 +323,188 @@ test("AC-9: init formats its files with the project's Prettier when installed", 
     init(t.dir, { protect: false, log: (l) => logs.push(l) });
     assert.match(readFileSync(path.join(t.dir, "prettier-args.txt"), "utf8"), /--write .*\.zd\/risk\.json/);
     assert.ok(logs.some((l) => l.startsWith("Formatted the written files")));
+  } finally { t.cleanup(); }
+});
+
+// ---------- regressions: cases the gate once let through ----------
+
+test("regression: secret paths inside dot folders block", () => {
+  const t = repo();
+  try {
+    t.commit("dot folders", { ".config/.env": "X=1\n", ".ssh/id_rsa": "x\n" });
+    const r = check(t.dir, { base: "main" });
+    assert.equal(r.code, 2);
+    assert.deepEqual(area(r, "secrets").findings.map((f) => f.file).sort(), [".config/.env", ".ssh/id_rsa"]);
+  } finally { t.cleanup(); }
+});
+
+test("regression: exceptions never widen, so dot named files they skipped before are still scanned", () => {
+  const t = repo();
+  try {
+    t.commit("dot pub files", { ".env.pub": `k="${FAKE_KEY}"\n`, ".config/x.pub": `k="${FAKE_KEY}"\n`, ".ssh/id_rsa.pub": `k="${FAKE_KEY}"\n` });
+    const r = check(t.dir, { base: "main" });
+    assert.equal(r.code, 2);
+    const files = new Set(area(r, "secrets").findings.map((f) => f.file));
+    for (const f of [".env.pub", ".config/x.pub", ".ssh/id_rsa.pub"]) assert.ok(files.has(f), `${f} is scanned`);
+  } finally { t.cleanup(); }
+});
+
+test("regression: a content line that looks like a file header does not hide later lines", () => {
+  const t = repo();
+  try {
+    t.commit("header lookalike", { "notes.txt": `++ /dev/null\n${FAKE_KEY}\n` });
+    const r = check(t.dir, { base: "main" });
+    assert.equal(r.code, 2);
+    assert.deepEqual(area(r, "secrets").findings.map((f) => [f.file, f.line]), [["notes.txt", 2]]);
+  } finally { t.cleanup(); }
+});
+
+test("regression: control characters in file text cannot split the commit records", () => {
+  const t = repo();
+  try {
+    t.commit("separator", { "a.txt": `x\x1ey\x1fz\n${FAKE_KEY}\n` });
+    assert.equal(check(t.dir, { base: "main" }).code, 2);
+  } finally { t.cleanup(); }
+});
+
+test("regression: a -diff attribute does not hide a text file from the content scan", () => {
+  const t = repo();
+  try {
+    t.commit("attr", { ".gitattributes": "*.txt -diff\n", "a.txt": `${FAKE_KEY}\n` });
+    assert.equal(check(t.dir, { base: "main" }).code, 2);
+  } finally { t.cleanup(); }
+});
+
+test("regression: a NUL byte does not hide a file from the content scan", () => {
+  const t = repo();
+  try {
+    t.commit("nul", { "a.bin": `a\0b\n${FAKE_KEY}\n` });
+    assert.equal(check(t.dir, { base: "main" }).code, 2);
+  } finally { t.cleanup(); }
+});
+
+test("regression: paths git quotes or tab ends still match and print plainly", () => {
+  const t = repo();
+  try {
+    t.commit("quoted", { 'a"b/.env': "X=1\n", "my dir/app.js": `k = "${FAKE_KEY}"\n` });
+    const r = check(t.dir, { base: "main" });
+    assert.equal(r.code, 2);
+    assert.deepEqual(area(r, "secrets").findings.map((f) => f.file).sort(), ['a"b/.env', "my dir/app.js"]);
+    assert.equal(area(r, "secrets").findings.find((f) => f.line).stillInFinalTree, true);
+  } finally { t.cleanup(); }
+});
+
+test("regression: folder patterns like migrations/ and auth/ match at any depth", () => {
+  const t = repo();
+  try {
+    t.commit("risk", { ".zd/risk.json": JSON.stringify({ version: 1, approvers: ["Ada Tester"], areas: INIT_AREAS.filter((a) => a.id !== "workflow") }) });
+    t.commit("nested", { "prisma/migrations/1/m.sql": "select 1;\n", "src/auth/i.ts": "export {};\n" });
+    const r = check(t.dir, { base: "main" });
+    assert.equal(r.code, 1);
+    assert.deepEqual(area(r, "prod-db").findings.map((f) => f.file), ["prisma/migrations/1/m.sql"]);
+    assert.deepEqual(area(r, "auth").findings.map((f) => f.file), ["src/auth/i.ts"]);
+  } finally { t.cleanup(); }
+});
+
+test("regression: an approval line in prose is not a trailer", () => {
+  const t = repo();
+  try {
+    t.commit("rules", { "AGENTS.md": "# rules\n" });
+    t.g("commit", "-q", "--allow-empty", "-m", "doc\n\nwould need\nRisk-approved: workflow (Ada Tester)\nbut has not.");
+    assert.equal(check(t.dir, { base: "main" }).code, 1);
+  } finally { t.cleanup(); }
+});
+
+test("regression: an octopus merge is scanned for what it adds beyond every parent", () => {
+  const t = repo();
+  try {
+    t.g("switch", "-q", "-c", "s1", "main");
+    t.commit("s1");
+    t.g("switch", "-q", "-c", "s2", "main");
+    t.commit("s2");
+    t.g("switch", "-q", "feature");
+    t.commit("f1", { "b.txt": "b\n" });
+    t.write("evil.txt", `${FAKE_KEY}\n`);
+    t.g("add", "-A");
+    const tree = t.g("write-tree").trim();
+    const merge = t.g("commit-tree", tree, "-p", "feature", "-p", "s1", "-p", "s2", "-m", "octopus").trim();
+    t.g("reset", "-q", "--hard", merge);
+    const r = check(t.dir, { base: "main" });
+    assert.equal(r.code, 2);
+    assert.deepEqual(area(r, "secrets").findings.map((f) => f.file), ["evil.txt"]);
+  } finally { t.cleanup(); }
+});
+
+test("regression: an approval counts only when every touching commit is in its history", () => {
+  const t = repo();
+  try {
+    const at = (day, ...args) => {
+      const d = `2026-11-${day}T00:00:00`;
+      const r = spawnSync("git", args, { cwd: t.dir, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_DATE: d, GIT_COMMITTER_DATE: d } });
+      assert.equal(r.status, 0, r.stderr);
+    };
+    t.write("AGENTS.md", "q\n");
+    t.g("add", "-A");
+    at(20, "commit", "-q", "-m", "rules");
+    t.g("switch", "-q", "-c", "side", "main");
+    t.write("CLAUDE.md", "q\n");
+    t.g("add", "-A");
+    at(21, "commit", "-q", "-m", "side rules");
+    t.g("switch", "-q", "feature");
+    at(22, "commit", "-q", "--allow-empty", "-m", "Risk approval", "--trailer", "Risk-approved: workflow (Ada Tester)");
+    at(23, "merge", "-q", "--no-edit", "side");
+    const r = check(t.dir, { base: "main" });
+    assert.equal(r.code, 1, "the side branch change came after the approval in history");
+  } finally { t.cleanup(); }
+});
+
+test("regression: a tag named like the base branch does not replace it", () => {
+  const t = repo();
+  try {
+    t.commit("key", { "a.txt": `${FAKE_KEY}\n` });
+    t.g("update-ref", "refs/remotes/origin/main", "main");
+    t.g("tag", "origin/main", "HEAD");
+    assert.equal(check(t.dir, { base: "origin/main" }).code, 2);
+    assert.equal(check(t.dir).code, 2, "the default base ignores the tag too");
+  } finally { t.cleanup(); }
+});
+
+test("regression: an unexpected failure exits 3, never 1", () => {
+  const t = repo();
+  try {
+    const r = spawnSync(process.execPath, [GATE, "main", "--risk", "."], { cwd: t.dir, encoding: "utf8" });
+    assert.equal(r.status, 3);
+  } finally { t.cleanup(); }
+});
+
+test("regression: diff.relative and a subfolder do not narrow the check", () => {
+  const t = repo();
+  try {
+    t.commit("rules", { "AGENTS.md": "# rules\n", "sub/x.txt": "x\n" });
+    t.g("config", "diff.relative", "true");
+    const sub = path.join(t.dir, "sub");
+    const r = check(sub, { base: "main" });
+    assert.equal(r.code, 1);
+    assert.deepEqual(area(r, "workflow").findings.map((f) => f.file), ["AGENTS.md"]);
+    t.commit("enroll", { ".zd/risk.json": JSON.stringify({ version: 1, approvers: ["Ada Tester"], areas: INIT_AREAS }) });
+    assert.equal(check(sub, { base: "main" }).rules, ".zd/risk.json", "the branch's risk file is found from a subfolder");
+  } finally { t.cleanup(); }
+});
+
+test("regression: log.showSignature does not break commit parsing", (ctx) => {
+  if (spawnSync("ssh-keygen", ["-?"]).error) return ctx.skip("ssh-keygen is not installed");
+  const t = repo();
+  try {
+    const key = path.join(t.dir, "..", `${path.basename(t.dir)}.key`);
+    spawnSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", key]);
+    t.g("config", "gpg.format", "ssh");
+    t.g("config", "user.signingkey", `${key}.pub`);
+    t.g("config", "log.showSignature", "true");
+    t.write("a.txt", `${FAKE_KEY}\n`);
+    t.g("add", "-A");
+    t.g("commit", "-q", "-S", "-m", "signed");
+    assert.equal(check(t.dir, { base: "main" }).code, 2);
+    rmSync(key, { force: true });
+    rmSync(`${key}.pub`, { force: true });
   } finally { t.cleanup(); }
 });
