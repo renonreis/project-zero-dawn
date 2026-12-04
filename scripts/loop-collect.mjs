@@ -152,9 +152,19 @@ export function fingerprint(repos, cwd, deps) {
   take("checkout", () => ({
     HEAD: git(["rev-parse", "HEAD"], cwd).trim(),
     status: createHash("sha256").update(git(["status", "--porcelain"], cwd)).digest("hex").slice(0, 12),
+    // Content too, so a further edit to a file that was already dirty shows.
+    content: createHash("sha256").update(git(["diff", "HEAD", "--no-ext-diff", "--no-textconv"], cwd)).update(untrackedHashes(cwd)).digest("hex").slice(0, 12),
     ...Object.fromEntries(git(["for-each-ref", "--exclude=refs/t3/", "--format=%(objectname) %(refname)"], cwd).split("\n").filter(Boolean).map((l) => l.split(" ").reverse())),
   }));
   return out;
+}
+
+function untrackedHashes(cwd) {
+  const files = git(["ls-files", "--others", "--exclude-standard", "-z"], cwd).split("\0").filter(Boolean);
+  if (!files.length) return "";
+  const r = spawnSync("git", [...GIT_FLAGS, "hash-object", "--stdin-paths"], { cwd, env: ENV, encoding: "utf8", input: files.join("\n") + "\n" });
+  if (r.status !== 0) throw new LoopError(`git hash-object failed: ${(r.stderr || "").trim().split("\n")[0]}`);
+  return files.map((f, i) => `${f} ${r.stdout.split("\n")[i]}`).join("\n");
 }
 
 export function compareFingerprints(a, b) {
@@ -189,19 +199,22 @@ export function retroWindow(state, now) {
   return last >= oldest ? win(last) : win(oldest, { from: iso(last), to: iso(oldest) });
 }
 
-/** Exit kind and areas from a gate log (AC-10). Finding lines are indented, so file names cannot fake a match. */
+/** Exit kind and areas from a gate log (AC-10). Finding lines are indented, so file names cannot fake a match.
+ *  `not run`: the job failed before the gate printed anything (a CI setup failure, not a stop). */
 export function parseGateLog(log) {
   const lines = log.split("\n").map((l) => l.replace(/^﻿?\d{4}-\d\d-\d\dT[\d:.]+Z ?/, "").replace(/\x1b\[[0-9;]*m/g, "").trimEnd());
   const areas = [];
   let kind = "unknown";
+  let ran = false;
   for (const l of lines) {
+    if (l.startsWith("zd-gate · ") || l.startsWith("zd-gate: ") || l.startsWith("Result: ")) ran = true;
     const a = /^(NEEDS OK|BLOCKED) {2}([a-z0-9][a-z0-9-]*) · /.exec(l);
     if (a) areas.push({ id: a[2], state: a[1] === "BLOCKED" ? "blocked" : "needs-ok" });
     if (l === "Result: STOP. An approval is missing.") kind = "needs-ok";
     else if (l.startsWith("Result: BLOCKED.")) kind = "blocked";
     else if (kind === "unknown" && l.startsWith("zd-gate: ")) kind = "error";
   }
-  return { kind, areas };
+  return { kind: ran ? kind : "not run", areas };
 }
 
 function gateEvidence(repo, own, branch, pulls, win, deps) {
@@ -222,12 +235,12 @@ function gateEvidence(repo, own, branch, pulls, win, deps) {
       }
       attempts.push({ id: r.id, n: r.run_attempt, branch: r.head_branch, at: r.run_attempt > 1 ? r.updated_at : r.created_at, conclusion: r.conclusion });
     }
-    const stops = attempts.filter((a) => a.conclusion === "failure" || a.conclusion === "timed_out").map((a) => {
+    const failed = attempts.filter((a) => a.conclusion === "failure" || a.conclusion === "timed_out").map((a) => {
       let parsed = { kind: "unknown", areas: [] };
       let why;
       try {
         const jobs = deps.list(`repos/${repo}/actions/runs/${a.id}/attempts/${a.n}/jobs?per_page=100`, ".jobs[] | {id, conclusion}");
-        const job = jobs.find((j) => j.conclusion !== "success");
+        const job = jobs.find((j) => j.conclusion === "failure" || j.conclusion === "timed_out") ?? jobs.find((j) => j.conclusion !== "success");
         if (job) parsed = parseGateLog(deps.get(`repos/${repo}/actions/jobs/${job.id}/logs`));
       } catch (e) { why = oneLine(e); }
       const pr = pulls.filter((p) => p.branch === a.branch).sort((x, y) => Math.abs(Date.parse(x.created) - Date.parse(a.at)) - Math.abs(Date.parse(y.created) - Date.parse(a.at)))[0];
@@ -244,6 +257,8 @@ function gateEvidence(repo, own, branch, pulls, win, deps) {
       const base = { at: a.at, pr: pr?.number ?? null, kind: parsed.kind, laterApproved: trailer ? "trailer" : green ? "green run" : false };
       return own ? { ...base, branch: a.branch, areas: parsed.areas.map((x) => x.id), ...(why ? { why } : {}), url: `https://github.com/${repo}/actions/runs/${a.id}/attempts/${a.n}` } : base;
     });
+    const stops = failed.filter((s) => s.kind !== "not run");
+    const notRun = failed.filter((s) => s.kind === "not run");
     const approvals = deps.list(`repos/${repo}/commits?sha=${encodeURIComponent(branch)}&since=${win.start}&until=${win.end}&per_page=100`, ".[] | {sha, message: .commit.message}")
       .flatMap((c) => trailers(c.message).map((t) => (own ? { commit: c.sha.slice(0, 7), area: t.area, name: t.name } : { area: "withheld" })));
     const groups = {};
@@ -255,8 +270,9 @@ function gateEvidence(repo, own, branch, pulls, win, deps) {
       count: stops.length,
       runs: attempts.length,
       stops: groups,
+      ciFailures: own ? { count: notRun.length, runs: notRun.map((s) => s.url) } : { count: notRun.length },
       approvals: own ? approvals : { count: approvals.length },
-      note: "Local gate stops before a push are not counted.",
+      note: "Local gate stops before a push are not counted. ciFailures are runs that failed before the gate ran; they are not stops.",
     };
   } catch (e) {
     return NO(oneLine(e));
@@ -417,7 +433,7 @@ function nightlyProject(row, record, runDir, now, deps) {
   let gateFrom = s.from;
   if (!gateFrom) {
     gateFrom = git(["rev-list", "--max-parents=0", "HEAD"], dir).trim().split("\n").pop();
-    out.alert = `Young repo: everything was read, but the root commit ${gateFrom.slice(0, 7)} was not checked by the gate.`;
+    out.alert = `${out.alert ? `${out.alert} ` : ""}Young repo: everything was read, but the root commit ${gateFrom.slice(0, 7)} was not checked by the gate.`;
   }
   const gate = gateCheck(dir, { base: gateFrom });
   const d = collectDiff(dir, s.from, rulesAt(dir, gateFrom));
@@ -496,7 +512,8 @@ export function start({ loop, run: runArg, cwd, state: stateArg, registry }, dep
     evidence = { ...common, quiet: n.quiet, projects: n.projects, leftOut: n.leftOut, skippedRows: rows.filter((r) => !live.includes(r)).map((r) => r.project), caps: CAPS };
   } else {
     const window = retroWindow(state, now);
-    reviewBefore = window.days.before;
+    // Never move back: a later run in an earlier time zone must not reopen a counted day.
+    reviewBefore = state?.reviewBefore > window.days.before ? state.reviewBefore : window.days.before;
     const projects = covered.map((r) => retroProject(r, login, window, deps));
     const reports = existsSync(path.join(stateDir, "reports")) ? readdirSync(path.join(stateDir, "reports")).filter((f) => /^retro-\d{8}T\d{6}Z\.md$/.test(f)).sort() : [];
     const active = (p) => p.gate.count || (Array.isArray(p.gate.approvals) ? p.gate.approvals.length : p.gate.approvals?.count) || [p.verify, p.review].some((s) => s.count || (Array.isArray(s.unparsed) ? s.unparsed.length : s.unparsed));

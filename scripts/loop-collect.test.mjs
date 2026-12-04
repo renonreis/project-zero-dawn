@@ -76,7 +76,8 @@ test("gate log: kinds, areas, and no match from an indented file name (AC-10)", 
   assert.deepEqual(parseGateLog(`${t}NEEDS OK  workflow · Workflow rules\n${t}  - abc BLOCKED  x · y\n${t}Result: STOP. An approval is missing.`), { kind: "needs-ok", areas: [{ id: "workflow", state: "needs-ok" }] });
   assert.equal(parseGateLog(`${t}Result: BLOCKED. Fix before merging.`).kind, "blocked");
   assert.equal(parseGateLog(`${t}zd-gate: no merge base`).kind, "error");
-  assert.equal(parseGateLog("checkout failed").kind, "unknown");
+  assert.equal(parseGateLog("checkout failed").kind, "not run");
+  assert.equal(parseGateLog(`${t}zd-gate · 1 commit(s) since origin/main\n${t}Error: crash`).kind, "unknown");
 });
 
 test("trailers need the whole form", () => {
@@ -255,7 +256,7 @@ test("finish: needs check and a real report; saves the report before state (AC-1
 
 // ---------- retro with a fake GitHub ----------
 
-function hub({ workflow = true, files = {}, pulls = [], runs = [], fail = () => false } = {}) {
+function hub({ workflow = true, files = {}, pulls = [], runs = [], fail = () => false, log = "NEEDS OK  workflow · Workflow rules\nResult: STOP. An approval is missing." } = {}) {
   const missing = () => { const e = new LoopError("HTTP 404"); e.status404 = true; return e; };
   const shaOf = (f) => Buffer.from(f).toString("hex");
   return {
@@ -265,7 +266,7 @@ function hub({ workflow = true, files = {}, pulls = [], runs = [], fail = () => 
       if (p.includes("/git/trees/")) return JSON.stringify({ truncated: false, files: Object.keys(files).map((f) => ({ path: f, sha: shaOf(f) })) });
       if (p.includes("/git/blobs/")) return JSON.stringify({ content: Buffer.from(files[Buffer.from(p.split("/").pop(), "hex").toString()]).toString("base64") });
       if (p.includes("/attempts/1") && !p.includes("jobs")) return JSON.stringify({ conclusion: "failure", run_started_at: "2026-11-22T10:00:00Z" });
-      if (p.endsWith("/logs")) return "NEEDS OK  workflow · Workflow rules\nResult: STOP. An approval is missing.";
+      if (p.endsWith("/logs")) return log;
       if (p.includes("/commits/")) return "Squash\n\nRisk-approved: workflow (Ana)";
       throw new Error(`unexpected get ${p}`);
     },
@@ -348,4 +349,47 @@ test("retro: a review file counts once when the time zone moves between runs (AC
   } finally {
     if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz;
   }
+});
+
+test("retro: a run that failed before the gate is a CI failure, not a stop (AC-10)", () => {
+  const p = world([["P", "me/p", "in-progress"]], hub({ pulls: [PULL], runs: [RUN], log: "##[error]Unable to locate executable file: pnpm." })).start("retro").projects[0];
+  assert.equal(p.gate.count, 0);
+  assert.deepEqual(p.gate.stops, {});
+  assert.equal(p.gate.ciFailures.count, 1);
+  assert.match(p.gate.ciFailures.runs[0], /actions\/runs\/1\/attempts\/1$/);
+  const ext = world([["C", "other/c", "in-progress"]], hub({ pulls: [PULL], runs: [RUN], log: "boom" })).start("retro").projects[0];
+  assert.deepEqual(ext.gate.ciFailures, { count: 1 });
+});
+
+test("retro: the counted day never moves back (AC-9)", () => {
+  const tz = process.env.TZ;
+  try {
+    const w = world([["P", "me/p", "in-progress"]], hub());
+    process.env.TZ = "Pacific/Auckland";
+    w.deps.now = () => new Date("2026-11-24T12:00:00Z");
+    w.start("retro");
+    w.finish();
+    assert.equal(w.saved("retro").reviewBefore, "2026-11-25");
+    process.env.TZ = "America/Sao_Paulo";
+    w.deps.now = () => new Date("2026-11-24T20:00:00Z");
+    assert.equal(w.start("retro").reviewDays.from, "2026-11-24");
+    w.finish();
+    assert.equal(w.saved("retro").reviewBefore, "2026-11-25");
+  } finally {
+    if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz;
+  }
+});
+
+test("fingerprint: a further edit to a file already dirty shows (AC-2)", () => {
+  const w = world(LIVE);
+  w.remote("me/p").commit(2, { a: "1" });
+  writeFileSync(path.join(w.here.dir, "a"), "dirty");
+  writeFileSync(path.join(w.here.dir, "new"), "one");
+  w.start("nightly");
+  assert.deepEqual(checkRun({ run: w.run }, w.deps).differences, []);
+  writeFileSync(path.join(w.here.dir, "a"), "dirtier");
+  assert.deepEqual(checkRun({ run: w.run }, w.deps).differences, ["checkout: content changed"]);
+  writeFileSync(path.join(w.here.dir, "a"), "dirty");
+  writeFileSync(path.join(w.here.dir, "new"), "two");
+  assert.deepEqual(checkRun({ run: w.run }, w.deps).differences, ["checkout: content changed"]);
 });
