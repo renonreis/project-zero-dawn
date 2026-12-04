@@ -9,6 +9,7 @@
 // Exit: 0 clear · 1 needs an approval · 2 blocked · 3 error.
 
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,6 +18,8 @@ export class GateError extends Error {}
 
 export const TRAILER_KEY = "Risk-approved";
 const TRAILER_RE = /^Risk-approved:\s*([a-z0-9][a-z0-9-]*)\s*\((.+?)\)\s*$/gim;
+// Git paths never hold NUL, so it stands in for a leading dot: path.matchesGlob skips dot segments, gitignore does not.
+const DOT = "\0";
 const RISK_FILE = ".zd/risk.json";
 
 // ---------- default areas ----------
@@ -96,17 +99,29 @@ function run(cmd, args, cwd, { allowFail = false } = {}) {
 
 const git = (args, cwd, opts) => run("git", ["-c", "core.quotepath=off", ...args], cwd, opts).stdout;
 
-function refExists(ref, cwd) {
-  return run("git", ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], cwd, { allowFail: true }).status === 0;
+/** The commit a base name points to. Branches win over tags of the same name (remote tracking first, as CI passes origin/<base>). */
+function resolveRef(name, cwd) {
+  for (const ref of [`refs/remotes/${name}`, `refs/heads/${name}`, name]) {
+    const r = run("git", ["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`], cwd, { allowFail: true });
+    if (r.status === 0) return r.stdout.trim();
+  }
+  return undefined;
 }
 
 /** gitignore style: "dir/" matches everything under it, a pattern without "/" matches at any depth, a leading "/" anchors to the root. */
 export function normalizeGlob(pattern) {
   let p = pattern.trim();
-  if (p.endsWith("/")) p += "**";
-  if (p.startsWith("/")) return p.slice(1);
-  if (!p.slice(0, -1).includes("/") && !p.startsWith("**")) return `**/${p}`;
-  return p;
+  const dir = p.endsWith("/");
+  if (dir) p = p.slice(0, -1);
+  if (p.startsWith("/")) p = p.slice(1);
+  else if (!p.includes("/") && !p.startsWith("**")) p = `**/${p}`;
+  return dir ? `${p}/**` : p;
+}
+
+/** path.matchesGlob, but "*" and "**" also match names that start with a dot, as in gitignore. Never matches less than path.matchesGlob. */
+export function matchesGlob(file, glob) {
+  const undot = (s) => s.split("/").map((seg) => (seg.startsWith(".") ? DOT + seg.slice(1) : seg)).join("/");
+  return path.matchesGlob(file, glob) || path.matchesGlob(undot(file), undot(glob));
 }
 
 function checkRuntime(cwd) {
@@ -193,7 +208,7 @@ function parseRisk(text, label) {
  * copy, so a branch cannot loosen the rules that judge it. Then this branch's copy
  * (first enrollment only), then the built in defaults (AC-6).
  */
-export function loadConfig(cwd, riskPath, base) {
+export function loadConfig(cwd, riskPath, base, label = base) {
   if (riskPath) {
     const p = path.resolve(cwd, riskPath);
     if (!existsSync(p)) throw new GateError(`risk file not found: ${riskPath}`);
@@ -201,14 +216,14 @@ export function loadConfig(cwd, riskPath, base) {
   }
   if (base) {
     const shown = run("git", ["show", `${base}:${RISK_FILE}`], cwd, { allowFail: true });
-    if (shown.status === 0) return { config: parseRisk(shown.stdout, `${base}:${RISK_FILE}`), source: `${base}:${RISK_FILE}`, warnings: [] };
+    if (shown.status === 0) return { config: parseRisk(shown.stdout, `${label}:${RISK_FILE}`), source: `${label}:${RISK_FILE}`, warnings: [] };
   }
-  const p = path.resolve(cwd, RISK_FILE);
+  const p = path.resolve(git(["rev-parse", "--show-toplevel"], cwd).trim(), RISK_FILE);
   if (existsSync(p)) {
     return {
       config: parseRisk(readFileSync(p, "utf8"), RISK_FILE),
       source: RISK_FILE,
-      warnings: [`${RISK_FILE} is not on ${base ?? "the base"} yet, so this branch's copy applies (first enrollment).`],
+      warnings: [`${RISK_FILE} is not on ${label ?? "the base"} yet, so this branch's copy applies (first enrollment).`],
     };
   }
   const name = gitUserName(cwd) || "the engineer";
@@ -221,21 +236,51 @@ export function loadConfig(cwd, riskPath, base) {
 
 // ---------- git reading ----------
 
-function parseAddedLines(patch) {
+/** Undo git's C style quoting of a path ("a\\"b/.env" becomes a"b/.env). */
+export function unquotePath(s) {
+  if (!s.startsWith('"') || !s.endsWith('"') || s.length < 2) return s;
+  const esc = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 };
+  const bytes = [];
+  const body = [...s.slice(1, -1)];
+  for (let i = 0; i < body.length; i++) {
+    if (body[i] !== "\\") { bytes.push(...Buffer.from(body[i], "utf8")); continue; }
+    const c = body[++i] ?? "";
+    if (/[0-7]/.test(c)) { bytes.push(parseInt(body.slice(i, i + 3).join(""), 8) & 255); i += 2; }
+    else bytes.push(esc[c] ?? c.charCodeAt(0));
+  }
+  return Buffer.from(bytes).toString("utf8");
+}
+
+/** Added lines per file. Hunk headers give the line counts, so a "+++ " line inside a hunk is content, not a header. */
+export function parseAddedLines(patch) {
   const out = [];
   let file = "";
   let n = 0;
+  let oldLeft = 0;
+  let newLeft = 0;
   for (const l of patch.split("\n")) {
-    if (l.startsWith("+++ ")) file = l === "+++ /dev/null" ? "" : l.slice(6);
-    else if (l.startsWith("@@")) n = Number(/\+(\d+)/.exec(l)?.[1] ?? 0);
-    else if (file && l.startsWith("+")) out.push({ file, line: n++, text: l.slice(1) });
+    if (oldLeft > 0 || newLeft > 0) {
+      if (l.startsWith("+")) { if (file) out.push({ file, line: n, text: l.slice(1) }); n++; newLeft--; continue; }
+      if (l.startsWith("-")) { oldLeft--; continue; }
+      if (l.startsWith(" ") || l === "") { n++; oldLeft--; newLeft--; continue; }
+      if (l.startsWith("\\")) continue;
+      oldLeft = newLeft = 0; // not hunk text, so the hunk ended early: read this line as a header
+    }
+    const h = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(l);
+    if (h) { n = Number(h[2]); oldLeft = Number(h[1] ?? 1); newLeft = Number(h[3] ?? 1); }
+    else if (l.startsWith("+++ ")) {
+      // git appends a tab to a name holding a space.
+      const name = unquotePath(l.slice(4).replace(/\t$/, ""));
+      file = name.startsWith("b/") ? name.slice(2) : "";
+    }
   }
   return out;
 }
 
-function splitByCommit(output) {
+/** Splits git output whose records start with `marker` followed by a commit hash line. */
+function splitByCommit(output, marker) {
   const map = new Map();
-  for (const block of output.split("\x1e")) {
+  for (const block of output.split(marker)) {
     const nl = block.indexOf("\n");
     const hash = (nl < 0 ? block : block.slice(0, nl)).trim();
     if (hash) map.set(hash, nl < 0 ? "" : block.slice(nl + 1));
@@ -245,12 +290,15 @@ function splitByCommit(output) {
 
 function resolveBase(cwd, baseArg) {
   if (baseArg) {
-    if (!refExists(baseArg, cwd)) throw new GateError(`base "${baseArg}" does not exist here.`);
-    return baseArg;
+    const sha = resolveRef(baseArg, cwd);
+    if (!sha) throw new GateError(`base "${baseArg}" does not exist here.`);
+    return { base: baseArg, sha };
   }
-  const base = ["origin/main", "origin/master", "main", "master"].find((r) => refExists(r, cwd));
-  if (!base) throw new GateError('no base found (tried origin/main, origin/master, main, master). Pass one: zd-gate <base>');
-  return base;
+  for (const [name, ref] of [["origin/main", "refs/remotes/origin/main"], ["origin/master", "refs/remotes/origin/master"], ["main", "refs/heads/main"], ["master", "refs/heads/master"]]) {
+    const sha = resolveRef(ref, cwd);
+    if (sha) return { base: name, sha };
+  }
+  throw new GateError('no base found (tried origin/main, origin/master, main, master). Pass one: zd-gate <base>');
 }
 
 // ---------- the check ----------
@@ -258,9 +306,9 @@ function resolveBase(cwd, baseArg) {
 /** Run the gate. Returns the result object; never writes. */
 export function check(cwd, { base: baseArg, riskPath } = {}) {
   checkRuntime(cwd);
-  const base = resolveBase(cwd, baseArg);
-  const { config, source, warnings } = loadConfig(cwd, riskPath, base);
-  const mb = run("git", ["merge-base", base, "HEAD"], cwd, { allowFail: true });
+  const { base, sha: baseSha } = resolveBase(cwd, baseArg);
+  const { config, source, warnings } = loadConfig(cwd, riskPath, baseSha, base);
+  const mb = run("git", ["merge-base", baseSha, "HEAD"], cwd, { allowFail: true });
   if (mb.status !== 0) {
     const shallow = git(["rev-parse", "--is-shallow-repository"], cwd).trim() === "true";
     throw new GateError(shallow
@@ -269,54 +317,82 @@ export function check(cwd, { base: baseArg, riskPath } = {}) {
   }
   const mergeBase = mb.stdout.trim();
   const range = `${mergeBase}..HEAD`;
-  const diffFlags = ["--no-renames", "--no-ext-diff", "--no-color", "--diff-merges=remerge"];
+  // Pin every output knob local config or .gitattributes could turn (relative paths, prefixes, binary or textconv views, signatures).
+  const diffFlags = ["--no-renames", "--no-ext-diff", "--no-color", "--no-relative", "--no-textconv", "--text", "--src-prefix=a/", "--dst-prefix=b/", "--inter-hunk-context=0"];
+  const logFlags = ["--no-show-signature", ...diffFlags, "--diff-merges=remerge"];
+  // Record marker no commit content can predict, so file text or a message cannot fake a record boundary.
+  const marker = `${randomUUID()}:`;
+  const fmt = `--format=${marker}%H`;
 
-  // Newest first.
-  const commits = git(["log", "--format=%H%x1f%B%x1e", range], cwd)
-    .split("\x1e").map((b) => b.trim()).filter(Boolean)
-    .map((b) => {
-      const [hash, body = ""] = b.split("\x1f");
+  // Newest first. Only real trailers (git's own trailer parsing) count as approvals.
+  const commits = [...splitByCommit(git(["log", ...logFlags, `${fmt} %P%n%(trailers:key=${TRAILER_KEY},unfold)`, "--no-patch", range], cwd), marker)]
+    .map(([line, body]) => {
+      const [hash, ...parents] = line.split(" ");
       const approvals = [...body.matchAll(TRAILER_RE)].map((m) => ({ area: m[1].toLowerCase(), name: m[2].trim() }));
-      return { hash, short: hash.slice(0, 7), approvals };
+      return { hash, parents, short: hash.slice(0, 7), approvals };
     });
-  const filesBy = splitByCommit(git(["log", "--name-only", ...diffFlags, "--format=%x1e%H", range], cwd));
-  const linesBy = splitByCommit(git(["log", "-p", "--unified=0", ...diffFlags, "--format=%x1e%H", range], cwd));
+  const filesBy = splitByCommit(git(["log", "--name-only", ...logFlags, fmt, range], cwd), marker);
+  const linesBy = splitByCommit(git(["log", "-p", "--unified=0", ...logFlags, fmt, range], cwd), marker);
+  // remerge skips octopus merges, so judge those by what differs from every parent.
+  for (const c of commits.filter((x) => x.parents.length > 2)) {
+    const names = c.parents.map((p) => new Set(git(["diff", "--name-only", ...diffFlags, p, c.hash], cwd).split("\n").filter(Boolean)));
+    filesBy.set(c.hash, [...names[0]].filter((f) => names.every((s) => s.has(f))).join("\n"));
+    const added = c.parents.map((p) => parseAddedLines(git(["diff", "--unified=0", ...diffFlags, p, c.hash], cwd)));
+    const keys = added.map((a) => new Set(a.map((x) => `${x.file}\n${x.text}`)));
+    c.addedLines = added[0].filter((x) => keys.every((k) => k.has(`${x.file}\n${x.text}`)));
+  }
   const finalTree = new Set(
-    parseAddedLines(git(["diff", "--unified=0", "--no-renames", "--no-ext-diff", "--no-color", `${mergeBase}...HEAD`], cwd))
+    parseAddedLines(git(["diff", "--unified=0", ...diffFlags, `${mergeBase}...HEAD`], cwd))
       .map((a) => `${a.file}\n${a.text}`),
   );
+  const parentsOf = new Map(commits.map((c) => [c.hash, c.parents]));
+  /** Commits in the range reachable from `hash`, itself included. */
+  const ancestors = (hash) => {
+    const seen = new Set();
+    const stack = [hash];
+    while (stack.length) {
+      const h = stack.pop();
+      if (seen.has(h) || !parentsOf.has(h)) continue;
+      seen.add(h);
+      stack.push(...parentsOf.get(h));
+    }
+    return seen;
+  };
 
-  const matches = (globs, file) => globs.some((g) => path.matchesGlob(file, g));
+  const matches = (globs, file) => globs.some((g) => matchesGlob(file, g));
   const areas = [];
   for (const area of config.areas) {
     const findings = [];
     const seen = new Set();
-    let lastTouch = -1;
-    commits.forEach((c, i) => {
+    const touched = new Set();
+    commits.forEach((c) => {
       const before = findings.length;
       const add = (f) => {
         const key = `${f.commit} ${f.file} ${f.line ?? ""} ${f.rule}`;
         if (!seen.has(key)) { seen.add(key); findings.push(f); }
       };
-      for (const file of (filesBy.get(c.hash) ?? "").split("\n").map((l) => l.trim()).filter(Boolean)) {
+      for (const file of (filesBy.get(c.hash) ?? "").split("\n").filter(Boolean).map(unquotePath)) {
         if (matches(area.paths, file) && !matches(area.except, file)) add({ commit: c.short, file, rule: "guarded path" });
       }
       if (area.content.length) {
-        for (const a of parseAddedLines(linesBy.get(c.hash) ?? "")) {
+        for (const a of c.addedLines ?? parseAddedLines(linesBy.get(c.hash) ?? "")) {
           if (matches(area.except, a.file)) continue;
           const rule = area.content.find((r) => r.regex.test(a.text));
           if (rule) add({ commit: c.short, file: a.file, line: a.line, rule: rule.name, stillInFinalTree: finalTree.has(`${a.file}\n${a.text}`) });
         }
       }
-      if (findings.length > before && lastTouch === -1) lastTouch = i;
+      if (findings.length > before) touched.add(c.hash);
     });
     if (findings.length === 0) continue;
 
+    // An approval counts only in a commit that has every touching commit in its history (at or after each touch).
     let approvedBy;
     if (area.onTouch === "approve") {
-      for (let i = 0; i <= lastTouch && !approvedBy; i++) {
-        const ok = commits[i].approvals.find((a) => a.area === area.id && area.approvers.some((n) => n.toLowerCase() === a.name.toLowerCase()));
-        if (ok) approvedBy = { name: ok.name, commit: commits[i].short };
+      for (const c of commits) {
+        const ok = c.approvals.find((a) => a.area === area.id && area.approvers.some((n) => n.toLowerCase() === a.name.toLowerCase()));
+        if (!ok) continue;
+        const history = ancestors(c.hash);
+        if ([...touched].every((h) => history.has(h))) { approvedBy = { name: ok.name, commit: c.short }; break; }
       }
     }
     areas.push({
@@ -513,9 +589,9 @@ function main(argv) {
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, jobSummary(r));
     return r.code;
   } catch (e) {
-    if (!(e instanceof GateError)) throw e;
+    // Any failure is exit 3, never a crash: Node's crash code 1 would read as "needs an approval".
     if (json) console.log(JSON.stringify({ error: e.message, code: 3 }));
-    console.error(`zd-gate: ${e.message}`);
+    console.error(`zd-gate: ${e instanceof GateError ? e.message : e.stack}`);
     return 3;
   }
 }
