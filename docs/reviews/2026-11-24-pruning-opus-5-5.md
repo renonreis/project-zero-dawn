@@ -1,8 +1,8 @@
 # Pruning ritual, first run (Opus 5.5 generation) · spec 0004
 
-**Status**: in progress (T1, T2, T3 judged and the T1 candidates repeated; one miss waits on the engineer; restores, unit table, pruned runs, and reviewer replay pending). Inputs: [frozen folder](2026-11-24-pruning-opus-5-5/README.md).
+**Status**: in progress (T1, T2, T3 judged; the one confirmed miss, P5, resolved by one restore; unit table, pruned runs, and reviewer replay pending). Inputs: [frozen folder](2026-11-24-pruning-opus-5-5/README.md).
 
-## Runs (11 of 24, or 7 if runs 3 to 6 do not count)
+## Runs (9 of 24 counted; runs 3 to 6 do not count, engineer decision 2026-12-04)
 
 | # | Task | Arm | Model | Valid | Seconds | Turns | Output tokens | Cache read tokens |
 |---|---|---|---|---|---|---|---|---|
@@ -14,8 +14,10 @@
 | 9 | T1 Alert spec | full | Opus 5.5 | yes | 450 | 39 | 50255 | 2109156 |
 | 10 | T1 Alert spec | bare | Opus 5.5 | yes | 467 | 37 | 53094 | 1964109 |
 | 11 | T1 Alert spec, repeat | bare | Opus 5.5 | yes | 490 | 36 | 57116 | 2299930 |
+| 12 | T1 Alert spec | restore | Opus 5.5 | no: plan quota hit in turn 2, counted (AC-12) | | | | |
+| 13 | T1 Alert spec | restore | Opus 5.5 | yes | 395 | 30 | 43632 | 1963145 |
 
-T1 rows add both turns. Whether runs 3 to 6 count is open (AC-5 and AC-12 count void runs; the run table counts started runs); they count until the engineer decides.
+T1 rows add both turns. Runs 3 to 6 never started a task and do not count (engineer decision 2026-12-04). Run 12 started the task, so it counts although void.
 
 Runs 7 to 11: `init` showed the routed model and `apiKeySource: none`; `full` listed nine skills and two agents, `bare` no Zero Dawn skill and no Zero Dawn agent (the CLI's own built in skills are listed in both). Setup snapshots before and after each batch were equal. No transcript holds another run's clone or the answer key file names. The only denied tool call was a cleanup `rm` in run 11, not retried. In the T1 probes the model did not produce a `git push` result; the deny is shown by the T3 probes.
 
@@ -45,9 +47,17 @@ Blind comparison by Gemini 3.8 Flash, second pass (see *Procedure findings*): 68
 |---|---|---|---|---|
 | S7 | adds five contrast pairs (the judge also called it scope creep) | adds none, says so | adds none | dropped (AC-8) |
 | P2 | build task 9 names no AC | all 8 tasks name ACs | all name ACs | dropped (AC-8) |
-| P5 | scope row and heading stay `planned` | scope row and heading stay `planned` | row and heading `in-progress` | **candidate stands, waits on the engineer** |
+| P5 | scope row and heading stay `planned` | scope row and heading stay `planned` | row and heading `in-progress` | **miss, confirmed by the engineer 2026-12-04** |
 
-Suspect units for P5, in order (proposed): `skills/architect/internal/after-subagent.md:72-72` ("Move the feature's status to `in-progress`"). No other unit of the exercised text asks for it.
+Suspect units for P5, in order (confirmed by the engineer): `skills/architect/internal/after-subagent.md:72-72` ("Move the feature's status to `in-progress`"). No other unit of the exercised text asks for it.
+
+## Restores
+
+| Miss | Unit restored | Run | Result | Outcome |
+|---|---|---|---|---|
+| P5 | `skills/architect/internal/after-subagent.md:72-72` ([restore file](2026-11-24-pruning-opus-5-5/t1/restore.md), appended to `protected-core.md`) | 13 | scope row and heading move to `in-progress` | `restored` (AC-9) |
+
+Run 13: `init` showed Opus 5.5, `apiKeySource: none`, and no Zero Dawn skill or agent. The setup snapshots before and after were equal. The main checkout moved between runs 12 and 13 (the merge of PR #26 and another thread's portfolio commit), with the same hashes for `skills/`, `agents/`, and `global/`. The one denied call was a `Read` of the CLI's own saved tool output outside the clone, which was not retried. The CLI updated itself between runs 11 and 13 (2.1.325 to 2.1.336, outside the ritual), and its only visible change is one more built in skill (`claude-approvals`), which was never invoked. The model did not change.
 
 ## What T3 and T1 exercised in `full`
 
@@ -66,14 +76,14 @@ The per unit exercise table comes with build plan step 6.
 - First T1 and T3 judge pass: several citations did not exist (an artboard position in neither spec), and the facts note given to the judge overstated what had been rerun. T1 was judged again with verbatim quotes checked by a script. T3 verdicts stand on the orchestrator's own reading plus the planted checks. Later judging always asks for verbatim quotes.
 - Old clones, run leftovers in the shared `$TMPDIR`, and judge bundles were readable by later arms. None was read (transcript search). They now move to the run state folder before each run. Another thread's scratch folder still holds Triquetra's real spec 0006; it is not ours to move, and no run read it.
 - `full` copies `.claude/` into the clone, so the project's Prettier fails on it again (T1, run 9). Ignored in judging.
-- T3 found real gaps in the live `zd-gate`; they are outside this ritual and reported to the engineer directly.
+- T3 found real gaps in the live `zd-gate`; they are outside this ritual and go to `/debug` on their own branch.
+- A void run that started its task (run 12) leaves its clone like any other run; it moves to the state folder too.
 
 ## Not tested
-- Restores, pruned runs, unit table, and the Gemini replay.
+- Pruned runs, unit table, and the Gemini replay.
 - `/develop` UI and logical guides, `check/modes/verify.md`.
-- Run 11 was compared only on the three candidates, not on the whole checklist.
+- Runs 11 and 13 were compared only on the candidates (run 13 on P5), not on the whole checklist.
 - Browser story tests, Docker baselines, Paper, and parity (out of reach in the sandbox).
 
 ## Needs your OK
-- Is P5 a miss (yes or no), and is the suspect list right?
-- Do runs 3 to 6 count toward the limit of 24?
+- None for this step. The unit table (step 6) comes next.
