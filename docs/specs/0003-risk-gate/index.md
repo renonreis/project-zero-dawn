@@ -19,7 +19,7 @@ Zero Dawn ships a small Node script, `zd-gate`, that reads every commit of a bra
 - **AC-1**: On a branch whose commits touch no area, `zd-gate` exits `0` and prints that nothing guarded was touched.
 - **AC-2**: A commit that adds a line matching a secret pattern, or touches a guarded secret path, makes `zd-gate` exit `2` even when a later commit removes it. The report names the commit, file, line, rule, and whether the value is still in the final tree. No approval trailer changes this result.
 - **AC-3**: A commit touching an `approve` area with no valid approval makes `zd-gate` exit `1`, listing the area, the files, who may approve, and the exact approval command.
-- **AC-4**: A trailer `Risk-approved: <area id> (<name>)` counts only when `<name>` matches an approver of that area (case insensitive) and the trailer sits in the latest commit that touched the area or a later one. With every touched area approved and nothing blocked, `zd-gate` exits `0`.
+- **AC-4**: A trailer `Risk-approved: <area id> (<name>)` counts only when `<name>` matches an approver of that area (case insensitive) and the trailer commit has every commit that touched the area in its history (a later date on a side branch does not count). Only trailers git itself reads in the message's final trailer block count. With every touched area approved and nothing blocked, `zd-gate` exits `0`.
 - **AC-5**: A path listed in an area's `except` never triggers that area, for path rules and content rules alike.
 - **AC-6**: The rules come from the base ref's `.zd/risk.json` when the base has one, so a branch cannot loosen the rules that judge it; the branch's own copy applies only when the base has none (first enrollment, with a warning). With no `.zd/risk.json` anywhere, the built in defaults (secrets, workflow) apply and a warning recommends `zd-gate init`. An invalid risk file, a missing base ref, a non git folder, a shallow clone without the merge base, a git older than 2.36, or a Node without glob support makes `zd-gate` exit `3` with a plain message.
 - **AC-7**: `zd-gate --json` prints the same result as JSON with the same exit code.
@@ -50,8 +50,8 @@ Zero Dawn ships a small Node script, `zd-gate`, that reads every commit of a bra
 | Area `why` | string | yes | shown when the area stops a branch |
 | Area `onTouch` | `"block"` \| `"approve"` | yes | `block` accepts no approval |
 | Area `fix` | string | for `block` | what to do (rotate, remove, rewrite history) |
-| Area `paths` | glob[] | one of `paths`/`content` | matched against every path a commit added, changed, or deleted (renames count as delete plus add); normalized on load, gitignore style: a pattern ending in `/` becomes `<pattern>**`, a pattern with no `/` becomes `**/<pattern>`; then `path.matchesGlob` |
-| Area `except` | glob[] | no | paths this area ignores, for both rule kinds; normalized like `paths` |
+| Area `paths` | glob[] | one of `paths`/`content` | matched against every path a commit added, changed, or deleted (renames count as delete plus add); normalized on load, gitignore style: a pattern ending in `/` matches that folder at any depth, a leading `/` anchors it to the root, a pattern with no `/` becomes `**/<pattern>`; then `path.matchesGlob`, where `*` and `**` also match names that start with a dot |
+| Area `except` | glob[] | no | paths this area ignores, for both rule kinds; never widened: a pattern ending in `/` stays anchored to the root and dot names are not matched by `*`, so an exception never skips more than it says |
 | Area `content` | `{name, pattern, flags?}`[] | one of `paths`/`content` | JavaScript regex tested against each added line of text files |
 | Area `approvers` | string[] | no | subset of top level `approvers`; defaults to all of them |
 
@@ -74,7 +74,7 @@ Finding record: `{commit (short sha), file, line?, rule, stillInFinalTree?}`. Pa
 |---|---|---|
 | `zd-gate` | base ref | CLI arg; else first existing of `origin/main`, `origin/master`, `main`, `master`; in CI `origin/${{ github.base_ref }}` |
 | `zd-gate` | commit range | `git merge-base <base> HEAD` to `HEAD` |
-| `zd-gate` | files and added lines per commit | `git log --no-renames --name-only` and `git log -p --unified=0 --no-renames --diff-merges=remerge` over the range (merge commits show only what their conflict resolution added; needs git 2.36 or newer, else exit `3`) |
+| `zd-gate` | files and added lines per commit | `git log --no-renames --name-only` and `git log -p --unified=0 --no-renames --text --no-textconv --no-relative --no-show-signature --diff-merges=remerge` over the range (merge commits show only what their conflict resolution added; remerge skips merges with more than two parents, so for those only files and lines that differ from every parent count; every added file is read as text; needs git 2.36 or newer, else exit `3`). The base resolves to a commit id, branches before tags of the same name |
 | `zd-gate` | "still in final tree" | added lines of `git diff <merge-base>...HEAD` |
 | `zd-gate` | areas and approvers | `--risk` if given; else `git show <base>:.zd/risk.json`; else the working tree `.zd/risk.json` (first enrollment, warned); else built in defaults |
 | `zd-gate` | approvals | `Risk-approved` trailers in commit bodies of the range |
