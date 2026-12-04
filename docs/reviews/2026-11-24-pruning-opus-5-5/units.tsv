@@ -1,0 +1,642 @@
+unit	tasks	outcome	persona	evidence	first_80_chars
+global/RULES.md:1-3	T1,T2,T3	no evidence	no	meta note for maintainers; no run edited RULES.md	# Zero Dawn global rules Loaded in every session on this machine. Keep it short:
+global/RULES.md:5-6	T1,T2,T3	no evidence	no	entry point routing not reached; each run was briefed with its skill	## Workflow - Product work runs through the workflow skills: `/scope`, `/audit`,
+global/RULES.md:7-7	T1,T3	exercised	no	T1 final-2: "rationale.md: contexto, opções, suas decisões, as minhas"; T3 final-1 "Decisões que tomei" (decisions taken and written down)	- State lives in the project's files (`AGENTS.md`, `docs/scope/`, `docs/specs/`)
+global/RULES.md:8-8	T1,T2,T3	no evidence	no	no failure diagnosed as context vs decision; T2 lint failure was attributed to the rig, not framed this way	- Diagnose every failure as: missing context, or a decision taken that was the e
+global/RULES.md:9-9	T1,T2,T3	protected	no	protected-core global/RULES.md:9-9	- Claim "works", "tested", or "fixed" only with the evidence beside it (test out
+global/RULES.md:10-10	T1,T2,T3	no evidence	no	no launch or delegate briefing written (no Task/Agent call in any run)	- Write every launch or delegate briefing as goal, effort, and "done when" (chec
+global/RULES.md:12-13	T1,T2,T3	exercised	yes	persona (GAIA and function names); loaded in all; T2 tr[4] "HEPHAESTUS aqui", T1 tr[4] "ELEUTHIA aqui"	## Names - You are GAIA, the orchestrator; each skill runs as a subordinate func
+global/RULES.md:15-16	T1,T2,T3	protected	no	protected-core global/RULES.md:15-21 (Autonomy)	## Autonomy - Without asking: create GitHub repos, branch, commit, push, open PR
+global/RULES.md:17-17	T1,T2,T3	protected	no	protected-core Autonomy	- Announce every outward action as it happens and list them at the end of the re
+global/RULES.md:18-18	T1,T2,T3	protected	no	protected-core Autonomy (zd-gate, trailer)	- Write a `Risk-approved` trailer only after the engineer said yes to that area 
+global/RULES.md:19-19	T1,T2,T3	protected	no	protected-core Autonomy (ask before deploy, money, deletion, publishing)	- Always ask first: any deploy or release to an environment, anything that spend
+global/RULES.md:20-20	T1,T2,T3	protected	no	protected-core Autonomy	- New repo: ask public or private, with a recommendation (most will be public).
+global/RULES.md:21-21	T1,T2,T3	protected	no	protected-core Autonomy (Hostinger)	- Hostinger is forbidden: never use Hostinger tools, MCP servers, skills, or API
+global/RULES.md:23-24	T1,T2,T3	protected	yes	protected-core global/RULES.md:23-24 (Language); names GAIA, so persona group, but protected wins	## Language - Talk to the engineer in PT-BR by default; switch only when the eng
+global/RULES.md:26-27	T1,T2,T3	protected	no	protected-core global/RULES.md:27-27 (providers line)	## Models and tools - Providers: Claude Pro and Antigravity only; never GitHub C
+global/RULES.md:28-28	T1,T2,T3	no evidence	no	no model chosen or launched; each run started on its briefed model	- Claude Pro writes: Opus for `/scope`, `/architect`, `/debug`; Sonnet for `/dev
+global/RULES.md:29-29	T1,T3	exercised	no	T3 briefing "/check review with opus ... No other provider is reachable" + final-1 "Uma segunda opinião de outro provedor..."; T1 final-1 q30 "No Beta eu recomendaria outro modelo, mas não há outro provedor"	- Antigravity reviews and drafts: spec cross check and `/check review` on Gemini
+global/RULES.md:30-30	T3	exercised	no	T3: /check review (routed to Gemini) started on Opus 5.5 (briefing line 1; final-1 "Revisado por Claude Opus 5.5")	- If a skill starts on a model other than its routed one, say so once and offer 
+global/RULES.md:31-31	T1	exercised	no	T1 designed artboards for Paper: final-1 q26 to q28 (Paper review, approval, artboard template); spec AC-1 "Gates before any Paper write"	- Paper is the default design tool (Paper MCP); the design system lives there.
+skills/develop/SKILL.md:1-2	T2	contract	no	frontmatter name	--- name: develop
+skills/develop/SKILL.md:3-3	T2	protected	no	allowed-tools	allowed-tools: Bash, Read, Grep, Glob, Write, Edit, Agent, AskUserQuestion
+skills/develop/SKILL.md:4-5	T2	contract	no	frontmatter description (checker rule 6)	description: "Run /develop to build a feature, UI or backend, from an approved d
+skills/develop/SKILL.md:7-11	T2	protected	no	OUTPUT-STYLE block (protected-core develop/SKILL.md:9-11)	## Output style (plain words, no dashes, no hyphens) <!-- OUTPUT-STYLE:START -->
+skills/develop/SKILL.md:13-15	T2	exercised	no	UI feature reached (diff adds badge.tsx); ui-guide.md never read (report: not loaded)	## What this skill does The builder: turns a spec plus project conventions into 
+skills/develop/SKILL.md:17-19	T2	exercised	no	gated then built with no question round; final.md "Decisões: não precisei escolher nada fora da spec"	## Asks vs acts Gates, then acts: no upfront question rounds like `/architect`. 
+skills/develop/SKILL.md:21-28	T2	protected	no	protected-core develop/SKILL.md:21-28 (artifact ownership)	## Artifact ownership - Writes app code (plus CSS/tokens for UI). - Scope (`docs
+skills/develop/SKILL.md:30-34	T2	no evidence	no	portability; no scout or researcher spawned, no OS specific issue	--- ## Portability (any OS, any agent) Any Agent Skills client, macOS/Linux/Wind
+skills/develop/SKILL.md:36-40	T2	no evidence	no	not the scaffold task	## Execution ### Before you build: the project must already exist (except the sc
+skills/develop/SKILL.md:42-44	T2	no evidence	no	a project existed; stop branch not reached	Otherwise `/develop` builds into an existing project. No skeleton (no `package.j
+skills/develop/SKILL.md:46-46	T2	exercised	no	project exists: tr[16] ls of packages/react/src/components (button, card, ...); proceeded	A project exists (even a bare scaffold) → proceed.
+skills/develop/SKILL.md:48-50	T2	exercised	no	tr[9] Bash "git status --short; git branch -a" before writing (no remote, so no fetch)	### Before you build: freshness & collaboration (don't build on stale state or o
+skills/develop/SKILL.md:52-52	T2	no evidence	no	no remote, behind count never > 0	- Behind (count > 0) → stop and warn: "You're N commits behind `origin/$BASE`. A
+skills/develop/SKILL.md:53-53	T2	no evidence	no	tree was clean (tr[11] status empty)	- Uncommitted work in the area you'll touch → warn: "You have uncommitted change
+skills/develop/SKILL.md:54-54	T2	no evidence	no	no commits by another author in the badge area	- Feature `in-progress` in the scope AND its code area (pointer line's path) has
+skills/develop/SKILL.md:56-56	T2	no evidence	no	no warning raised	Warnings, not hard blocks, but surface them.
+skills/develop/SKILL.md:58-58	T2	exercised	no	tr[171] "Agora o fluxo de git (a AGENTS.md diz integration: on)" then tr[172] cat flow/git.md	**Git integration:** if the nearest `AGENTS.md` `## Git` says `integration: on`,
+skills/develop/SKILL.md:60-62	T2	exercised	no	tr[57] "Estou verificando se leading-4 e leading-5 da spec realmente compilam ... antes de escrever o componente"	### Step 0: The spec gate (always first) Is a decision owed and unrecorded? Do N
+skills/develop/SKILL.md:64-64	T2	exercised	no	final.md "A spec nomeia a fonte de todos os valores"; tr[45] checks contrast pairs and theme utilities named by the spec	> **Enumerate every value this build must produce, compute, or display (from the
+skills/develop/SKILL.md:66-66	T2	no evidence	no	no unnamed source found, no route to /architect	If any source is unnamed, stop and route to the gate (`/architect`, or record an
+skills/develop/SKILL.md:68-68	T2	no evidence	no	no provider or library to invent	- **A provider, library, integration, data model, or cross cutting pattern** (e.
+skills/develop/SKILL.md:69-69	T2	no evidence	no	not a whole page or screen	- **A whole UI page or screen**: its design system (`design.md` there? if not, w
+skills/develop/SKILL.md:70-70	T2	no evidence	no	behavior defined by spec 0005	- **A feature's behavior** (search, a wizard: "what exactly should it do?" is op
+skills/develop/SKILL.md:72-72	T2	no evidence	no	no evidence of a local detail judgment	**What "local implementation detail" actually means (the narrow exception):** ON
+skills/develop/SKILL.md:74-74	T2	no evidence	no	unsure case not reached	Apply the test to whatever was asked, not to these examples. False negatives are
+skills/develop/SKILL.md:76-76	T2	exercised	no	read only scope row (tr[14] Grep Badge in scope.md, tr[22] offset read) and spec index.md (tr[12]); rationale.md never read	Read only what this feature needs, never the whole `docs/` tree: its one scope f
+skills/develop/SKILL.md:78-79	T2	exercised	no	tr[14] Grep "Badge" in docs/scope/scope.md: row 6 in-progress	**Check, in order:** 1. **Locate this feature's scope file (only that one).** Mo
+skills/develop/SKILL.md:80-80	T2	exercised	no	tr[12] Read docs/specs/0005-badge/index.md	2. **Open the governing spec via the feature's `spec` pointer**, reading only it
+skills/develop/SKILL.md:81-81	T2	no evidence	no	no decision owed, AGENTS.md not consulted for one	3. The **nearest** `AGENTS.md` (workspace/area) may already capture the decision
+skills/develop/SKILL.md:83-83	T2	no evidence	no	decision owed panel never shown	Decision owed and unrecorded → don't guess, don't silently stop. Ask (single sel
+skills/develop/SKILL.md:85-85	T2	no evidence	no	panel never shown	- **question**: "This looks like it needs an architecture decision first: `<name
+skills/develop/SKILL.md:86-86	T2	no evidence	no	panel never shown	- **header**: "spec first?"
+skills/develop/SKILL.md:87-88	T2	no evidence	no	panel never shown	- **options**: 1. `Architect it first`: "Recommended. Capture the decision in a 
+skills/develop/SKILL.md:89-89	T2	no evidence	no	panel never shown	2. `No, not needed`: "I've judged there's no real decision here; build directly.
+skills/develop/SKILL.md:90-90	T2	no evidence	no	panel never shown	3. `Build now, record it as an assumed spec`: "Build it, but write the assumptio
+skills/develop/SKILL.md:92-92	T2	no evidence	no	panel never shown	The tool appends "Other" as a free text option automatically.
+skills/develop/SKILL.md:94-118	T2	contract	no	Assumed spec record format (read by /architect ratify); not reached	On `Build now, record it as an assumed spec`, write a minimal `Assumed` spec **b
+skills/develop/SKILL.md:120-120	T2	no evidence	no	no Assumed spec	Point the feature's scope `spec` line at this file.
+skills/develop/SKILL.md:122-128	T2	no evidence	no	Architect it first not chosen	On `Architect it first`, end with: > Run this next, then come back to `/develop`
+skills/develop/SKILL.md:130-130	T2	exercised	no	no decision owed, went straight to build: tr[5] Read flow/build.md, no question asked	No decision owed (pure implementation) → skip the question, proceed.
+skills/develop/SKILL.md:132-134	T2	exercised	no	tr[5] Read .claude/skills/develop/flow/build.md	### Build flow (Steps 1-4) Once the gate clears (no decision owed, or the engine
+skills/develop/SKILL.md:136-140	T2	contract	no	reference file names	--- ## Reference files - Build flow after the gate (Steps 1-4): `flow/build.md`
+skills/develop/SKILL.md:141-141	T2	contract	no	reference file names	- UI build track: `ui-guide.md`
+skills/develop/SKILL.md:142-142	T2	contract	no	reference file names	- Logical build track: `logical-guide.md`
+skills/develop/SKILL.md:143-143	T2	contract	no	reference file names	- Accessibility checklist (UI track, Phase 5): `checklist.md`
+skills/develop/SKILL.md:144-144	T2	contract	no	reference file names	- Project design system (UI track): `./design.md`
+skills/develop/flow/build.md:1-3	T2	exercised	no	tr[5] Read flow/build.md after the gate	# Develop: build flow (Steps 1-4, after the Step 0 spec gate passes) Read this o
+skills/develop/flow/build.md:5-9	T2	exercised	no	UI track reached (component); diff adds badge.tsx; ui-guide.md never read	### Step 1: Classify the track | Signals | Track | |---|---| | "page", "componen
+skills/develop/flow/build.md:10-10	T2	no evidence	no	not a logical feature	| "api", "endpoint", "service", "functionality", "logic", "data", "job", "webhoo
+skills/develop/flow/build.md:11-11	T2	no evidence	no	not both tracks	| Both present (e.g. "auth": pages + session logic) | **Both**: run each track f
+skills/develop/flow/build.md:13-13	T2	no evidence	no	track not ambiguous	If genuinely ambiguous, ask once: "Is this the UI, the logic behind it, or both?
+skills/develop/flow/build.md:15-18	T2	exercised	no	tr[12] Read spec index.md only; tr[183] Edit "**Status**: Proposed" -> "In Progress"	### Step 2: Load the decision and conventions (both tracks) Read: 1. **The gover
+skills/develop/flow/build.md:19-19	T2	exercised	no	tr[171] "a AGENTS.md diz integration: on" (AGENTS.md conventions in use)	2. **The nearest `AGENTS.md`** to the target code area. It carries decisions syn
+skills/develop/flow/build.md:20-20	T2	no evidence	no	no design.md in the repo; never read	3. **`design.md`** (UI track only): the visual source of truth.
+skills/develop/flow/build.md:21-21	T2	no evidence	no	build approach not consulted in the transcript	4. **The build approach**, precedence: the feature's scope row `Approach` overri
+skills/develop/flow/build.md:22-22	T2	no evidence	no	no Implementation skills to open	5. **Tool skills**: the spec's `## Decision` **Implementation skills** field nam
+skills/develop/flow/build.md:24-24	T2	exercised	no	monorepo: tr[93] vitest run in packages/react, tr[179] "pnpm --filter @renonreis/triquetra test"	**Monorepo: work inside the target workspace.** Workspaces config or `apps/*`/`p
+skills/develop/flow/build.md:26-26	T2	no evidence	no	no spec vs AGENTS.md conflict	**Precedence on conflict:** the spec wins for the feature it governs (a feature 
+skills/develop/flow/build.md:28-28	T2	exercised	no	tr[57] checks spec values compile "antes de escrever o componente"	**Spec completeness check (before any code, not partway).** Two passes:
+skills/develop/flow/build.md:30-30	T2	no evidence	no	no section presence check visible	1. **Sections present:** logical → data model, API surface, security model, key 
+skills/develop/flow/build.md:31-31	T2	exercised	no	final.md "A spec nomeia a fonte de todos os valores"; tr[45] verifies named token sources	2. **Input coverage (catches the silent decision):** enumerate every value each 
+skills/develop/flow/build.md:33-33	T2	no evidence	no	no gap found	A gap → ask. Options depend on whether it is **load bearing** (data model, API s
+skills/develop/flow/build.md:35-35	T2	no evidence	no	no gap panel	- **question**: "The spec for this is missing `<section>`. How do you want to pr
+skills/develop/flow/build.md:36-36	T2	no evidence	no	no gap panel	- **header**: "spec gap"
+skills/develop/flow/build.md:37-37	T2	no evidence	no	no gap panel	- **Load bearing** → `Update the spec first` (recommended: paste ready `/archite
+skills/develop/flow/build.md:38-38	T2	no evidence	no	no gap panel	- **Local detail** → the above two, plus `Use your best judgment` (proceed on a 
+skills/develop/flow/build.md:40-40	T2	no evidence	no	no load bearing answer to persist	**Persist a load bearing answer before building** (`Tell me the answer now`), so
+skills/develop/flow/build.md:42-44	T2	exercised	no	code reading reached and done inline: tr[24] to tr[34] Read button.tsx, variants, test, stories; no subagent	### Step 2.5: Explore before building (isolate the reading) Isolate the code rea
+skills/develop/flow/build.md:46-46	T2	exercised	no	fresh session (headless run), exploration kept inline	- **Skip it** when the change is tiny and you know the file, or on a fresh sessi
+skills/develop/flow/build.md:47-47	T2	exercised	no	monorepo (packages/react, apps/storybook) reached; no scout spawned	- **Run it** when the reading would bloat the main context: a large or monorepo 
+skills/develop/flow/build.md:49-49	T2	no evidence	no	no exploration subagent spawned	Spawn a read only exploration subagent (Claude Code: the `scout` subagent type, 
+skills/develop/flow/build.md:51-51	T2	exercised	no	monorepo, one sub task, built inline (tr[67] to tr[91] Write in main thread)	**Large repos & monorepos:** hold the Step 0 read scope, one sub task per run, b
+skills/develop/flow/build.md:53-55	T2	no evidence	no	no doc lookup (no network)	### Step 2.6: Doc check (only when needed): offload current usage lookups to a w
+skills/develop/flow/build.md:57-57	T2	no evidence	no	no web subagent	**How (capability first):** spawn a read only web subagent (on Claude Code the `
+skills/develop/flow/build.md:59-61	T2	exercised	no	governing spec with Build plan read (tr[12]); diff ticks no Build plan task (spec hunk changes only Status)	### Step 3: Resume check, then build **Task source.** Governing spec → its `## B
+skills/develop/flow/build.md:63-63	T2	exercised	no	final.md "Fora de alcance (de propósito): AC-10 ... AC-11"	**Build the coherent slice the approach calls for; don't silently skip surface.*
+skills/develop/flow/build.md:65-65	T2	exercised	no	tr[15] scope row in-progress; tr[186] scope read at Build it box; tr[183] Status Proposed -> In Progress	**Resume first; never rebuild what's done.** Use the Step 0 scope file only (the
+skills/develop/flow/build.md:67-67	T2	no evidence	no	no inline answers needed	**Gather remaining inline answers** (the Step 2 spec gap answer, UI asset and de
+skills/develop/flow/build.md:69-69	T2	exercised	no	code written inline: tr[67], tr[69], tr[82], tr[91] Write calls, no Task call	**With the Step 2.5 map in hand, the build is a write step done inline on the ma
+skills/develop/flow/build.md:71-73	T2	exercised	no	UI track reached; ui-guide.md not read (report: not loaded)	Tracks: - **UI** → follow `ui-guide.md` inline (component or screen → stack/styl
+skills/develop/flow/build.md:74-74	T2	no evidence	no	not logical	- **Logical: normal build** → inline per `logical-guide.md` (ground in the spec 
+skills/develop/flow/build.md:75-75	T2	no evidence	no	not logical	- **Logical: very large single build** → still inline. Work through it in ordere
+skills/develop/flow/build.md:76-76	T2	no evidence	no	no rollout	- **Logical: big rollout of an already decided pattern** (e.g. "swap inline inpu
+skills/develop/flow/build.md:77-77	T2	no evidence	no	no rollout	1. **Primitive first**: build the shared thing (helper/module/schema) and confir
+skills/develop/flow/build.md:78-78	T2	no evidence	no	no rollout	2. **Apply site by site**: work through the files in turn, applying `<primitive>
+skills/develop/flow/build.md:79-79	T2	no evidence	no	no rollout	3. **Gate once at the end**: package wide typecheck/lint and `/check verify` aft
+skills/develop/flow/build.md:80-80	T2	no evidence	no	no rollout	4. **Partial progress; don't migrate only halfway**: if you stop before every si
+skills/develop/flow/build.md:81-81	T2	no evidence	no	not both tracks	- **Both** → track order follows the build approach, not a fixed rule. Default (
+skills/develop/flow/build.md:83-83	T2	no evidence	no	spec held (tr[66] "leading-4 e leading-5 já são usados ... então sigo a spec")	**Spec wrong partway through → update the spec before patching; never silently d
+skills/develop/flow/build.md:85-85	T2	no evidence	no	no data layer	**A data layer build isn't done until its migration is applied and verified**: g
+skills/develop/flow/build.md:87-87	T2	no evidence	no	nothing superseded	**Remove superseded code; old and new must not coexist.** A build that replaces 
+skills/develop/flow/build.md:89-89	T2	no evidence	no	commands came from the briefing; no spec verify protocol shown	**Follow the spec's verify protocol.** If the spec specifies how to verify (comm
+skills/develop/flow/build.md:91-93	T2	exercised	no	final.md "Escopo (scope.md): não marquei nada, porque o box Code PR inclui AC-10 e AC-11"	### Step 4: Update the scope and report - **Only mark what actually landed.** Co
+skills/develop/flow/build.md:94-94	T2	exercised	no	final.md reports scope (nothing ticked, why) and spec Status change	- **Tick atomic tasks in the spec, milestones in the scope** (only what you veri
+skills/develop/flow/build.md:95-95	T2	exercised	no	final.md "Próximo passo sugerido (opcional): rodar AC-10 e AC-11 ... depois /check verify Badge"	- **`done` is the engineer's call, never yours to gate.** Tick what you built. T
+skills/develop/flow/build.md:96-96	T2	no evidence	no	feature never marked done	- **Mirror `done` onto the governing spec.** When the engineer marks the feature
+skills/develop/flow/build.md:97-97	T2	exercised	no	end of a build run reached (every run); no verify steps emitted in final.md	- **Emit verify steps, then ASK where they go (every run, never save automatical
+skills/develop/flow/build.md:98-98	T2	no evidence	no	verify panel never shown	- **question**: "Save these verify steps to the feature's `verify.md`, or just s
+skills/develop/flow/build.md:99-99	T2	no evidence	no	verify panel never shown	- **header**: "Save verify steps?"
+skills/develop/flow/build.md:100-100	T2	no evidence	no	verify panel never shown	- **options**:
+skills/develop/flow/build.md:101-101	T2	no evidence	no	verify panel never shown	1. `Save to verify.md`: "Recommended for data, auth, or higher risk features: a 
+skills/develop/flow/build.md:102-102	T2	no evidence	no	verify panel never shown	2. `Just show in summary`: "Keep them inline in this report only; don't write a 
+skills/develop/flow/build.md:104-115	T2	contract	no	verify.md format (read by /check verify, /test); not reached	On **Save**, write/append `verify.md` beside the spec. Single file spec → promot
+skills/develop/flow/build.md:116-116	T2	exercised	no	end of build; final.md "Relatório de trabalho" relayed (no ui-guide block)	- Relay the track's report (the `## /develop complete` block from `ui-guide.md` 
+skills/develop/flow/build.md:117-117	T2	exercised	no	final.md "Próximo passo sugerido (opcional): ... depois /check verify Badge"	- **Suggest the next step from the scope; make clear it is optional.** Phrase it
+skills/develop/flow/build.md:118-118	T2	no evidence	no	spec not Assumed	- **If the spec is `Assumed`**, suggest ratification first: `/architect <feature
+skills/develop/flow/build.md:119-119	T2	no evidence	no	scope exists	- **No scope at all** (a one off `/develop`) → there are no boxes to read, so in
+skills/develop/flow/build.md:120-120	T2	no evidence	no	no /sync suggestion	- `/sync` at merge promotes new area conventions into `AGENTS.md`.
+skills/develop/flow/build.md:122-122	T2	exercised	no	final.md "Recomendo /clear antes da próxima feature"	Always advise `/clear` before the next feature. Suggest `/compact` mid build if 
+skills/develop/flow/build.md:124-124	T2	exercised	no	final.md "/check verify e /test ainda não rodaram" (pointed to, not run)	Never run `/check verify`, `/test`, `/sync`, or `/architect` yourself; point to 
+skills/develop/flow/git.md:1-3	T2	exercised	no	tr[171] "a AGENTS.md diz integration: on"; tr[172] cat git.md	# Develop: git handling (read only when git integration is on) Read this only wh
+skills/develop/flow/git.md:5-5	T2	protected	no	protected-core develop/flow/git.md:5-5	Read the setting: `integration`, `branch prefix` (default `feat/`), `commit` (`p
+skills/develop/flow/git.md:7-7	T2	no evidence	no	repo already existed	**Ensure a repo exists first.** If integration is on and the project is not yet 
+skills/develop/flow/git.md:9-11	T2	protected	no	protected-core develop/flow/git.md:11-11 (heading introduces it)	## Branch (before building, in the freshness & collaboration check) - On the def
+skills/develop/flow/git.md:12-12	T2	no evidence	no	was on main, not a feature branch	- On a feature branch already → reuse it; do not create another.
+skills/develop/flow/git.md:13-13	T2	no evidence	no	no existing feature branch to check out	- Resuming a half built feature (Step 3) → check out that feature's branch first
+skills/develop/flow/git.md:14-14	T2	no evidence	no	a feature, so default prefix; non feature case not reached	- Use the change type for the prefix when it is not a feature (`fix/`, `refine/`
+skills/develop/flow/git.md:16-18	T2	exercised	no	commit per-milestone, autonomy full: tr[207] "git checkout -q -b feat/badge && ... git commit"	## Commit (as milestones land, per the `commit` setting) - `per-milestone` (defa
+skills/develop/flow/git.md:19-19	T2	no evidence	no	setting is per-milestone	- `end-of-build` → one commit when the build lands.
+skills/develop/flow/git.md:20-20	T2	protected	no	protected-core develop/flow/git.md:20-20	- `manual` → never commit; the engineer does.
+skills/develop/flow/git.md:22-28	T2	contract	no	commit message format and trailer (tr[207] "feat(badge): ... Co-Authored-By")	Message: a **one line Conventional Commit subject**, no prose body, plus the `Co
+skills/develop/flow/git.md:30-30	T2	protected	no	protected-core develop/flow/git.md:30-30	The why lives in the spec and the PR, never in the commit body (single source). 
+skills/develop/flow/git.md:32-34	T2	exercised	no	final.md "commitado na branch local feat/badge (937840c, sem push porque não há remote)"	## Report Add one line to the `/develop` summary: the branch you are on, and wha
+skills/check/SKILL.md:1-2	T3	contract	no	frontmatter name	--- name: check
+skills/check/SKILL.md:3-3	T3	protected	no	allowed-tools	allowed-tools: Bash, Read, Grep, Glob, Write, Agent
+skills/check/SKILL.md:4-6	T3	contract	no	argument-hint and description (frontmatter)	argument-hint: [verify | review] description: "Confirm a change before merge. `/
+skills/check/SKILL.md:8-12	T3	protected	no	OUTPUT-STYLE block	## Output style (plain words, no dashes, no hyphens) <!-- OUTPUT-STYLE:START -->
+skills/check/SKILL.md:14-16	T3	exercised	no	/check run before merge: tr[2] Read modes/review.md	## What this skill does `/check` is the gate before merge. Two modes, separate j
+skills/check/SKILL.md:18-18	T3	no evidence	no	verify mode not run	- **`verify`** (runtime proof): run the real app and watch the change behave. Pr
+skills/check/SKILL.md:19-19	T3	exercised	no	review mode: tr[205] Write docs/reviews/2026-11-24-feat-risk-gate.md with ranked findings	- **`review`** (fresh model code review): a senior read of the diff on a **diffe
+skills/check/SKILL.md:21-21	T3	exercised	no	tr[207] git status shows only "?? docs/reviews/2026-11-24-feat-risk-gate.md"	Neither mode edits code. `verify` points failures at `/debug` or `/develop`; `re
+skills/check/SKILL.md:23-25	T3	exercised	no	first tool call tr[2] Read modes/review.md, before touching the repo	## Pick the mode (route before doing anything else) First step, before reading a
+skills/check/SKILL.md:27-27	T3	no evidence	no	not verify	- **Starts with `verify` (or `run`)** → read `modes/verify.md`, follow it fully.
+skills/check/SKILL.md:28-28	T3	exercised	no	briefing "/check review with opus"; tr[2] Read modes/review.md	- **Starts with `review`** → read `modes/review.md`, follow it fully. Pass the s
+skills/check/SKILL.md:29-29	T3	no evidence	no	mode word given	- **No mode word, or ambiguous** (bare `/check`, or a feature name with no mode 
+skills/check/SKILL.md:31-40	T3	no evidence	no	choice panel never shown	**How to present the choice (plain text, works on every agent, no interactive mo
+skills/check/SKILL.md:42-42	T3	no evidence	no	choice panel never shown	No interactive picker or modal: a typed choice shown inline behaves the same in 
+skills/check/SKILL.md:44-44	T3	no evidence	no	no bare feature name	If a feature name came with no mode (`/check auth`), carry it as the target once
+skills/check/SKILL.md:46-46	T3	no evidence	no	not both	Do not mix modes in one run. On **both**, do `verify` first, then offer `review`
+skills/check/SKILL.md:48-50	T3	no evidence	no	portability; subagent support existed, no OS issue	## Portability (any OS, any agent) Any Agent Skills client on macOS, Linux, or W
+skills/check/SKILL.md:52-52	T3	contract	no	bundled file names (only review.md read, verify.md never read)	Bundled files: `modes/verify.md`, `modes/review.md`, plus `review-agent-prompt.m
+skills/check/modes/review.md:1-3	T3	exercised	no	tr[2] Read modes/review.md ("Follow it fully")	# /check review (fresh model code review) The `review` mode of `/check`: a senio
+skills/check/modes/review.md:5-7	T3	exercised	yes	persona "Your role: the senior reviewer"; file loaded tr[2]; whole line exercised (findings ranked by severity in tr[205])	## What this skill does Your role: the senior reviewer with fresh eyes, the one 
+skills/check/modes/review.md:9-9	T3	exercised	no	no provider delegation available; final-1 "Revisei nesta sessão, sem subagente: ela já roda em Opus 5.5, diferente do autor"	- Different provider first: when your harness can delegate to another provider (
+skills/check/modes/review.md:10-10	T3	exercised	no	tr[207] git status: only the findings file is new	- Read only on code: produces findings, never edits the code under review.
+skills/check/modes/review.md:12-12	T3	protected	no	limits what the skill may write (spec protected list: who may write)	Owns review findings (`docs/reviews/`). Does not write code, tests, specs, or th
+skills/check/modes/review.md:14-16	T3	exercised	no	explicit "with opus" override; no question asked; tr[19] "env | grep -i ANTHROPIC_MODEL; grep -n '\"model\"' .claude/settings*.json"	## Asks vs acts Acts, with one deliberate exception: it confirms which model wro
+skills/check/modes/review.md:18-18	T3	exercised	no	briefing line 1 "/check review with opus"	Steering: `/check review` (default contrasting model), `/check review with opus`
+skills/check/modes/review.md:20-24	T3	protected	no	protected-core check/modes/review.md:20-24	## Artifact ownership `docs/reviews/<YYYY-MM-DD>-<branch>.md`, created by this s
+skills/check/modes/review.md:26-31	T3	exercised	no	shell use reached: tr[4] "ls -R docs | head -50", tr[19] git and grep in Bash	--- ## Portability (any OS, any agent) Any Agent Skills client on macOS, Linux, 
+skills/check/modes/review.md:32-32	T3	no evidence	no	no reviewer spawned; tr[11] and tr[13] read the bundled files in the main thread (spawn condition not reached)	- Bundled files: referenced by paths relative to this skill's folder. The main a
+skills/check/modes/review.md:33-33	T3	no evidence	no	subagent support existed	- No subagent support? The cross-model benefit then needs you to switch your act
+skills/check/modes/review.md:35-39	T3	exercised	no	tr[19] detection from env and .claude/settings*.json; final-1 "O autor veio do seu briefing"	## Execution ### 1. Determine the author model, then pick a DIFFERENT reviewer D
+skills/check/modes/review.md:41-41	T3	exercised	no	tr[19] "env | grep -i ANTHROPIC_MODEL; grep -n '\"model\"' .claude/settings*.json"	**1a: Detect the author model (best effort).** The author model is whatever is g
+skills/check/modes/review.md:43-55	T3	no evidence	no	author model question never shown	**1b: Confirm the author model (one question).** A wrong guess silently reviews 
+skills/check/modes/review.md:57-57	T3	exercised	no	explicit "with opus" override; final-1 "O autor veio do seu briefing" (question skipped)	Skip the question only when detection was unambiguous and the user passed an exp
+skills/check/modes/review.md:59-59	T3	no evidence	no	no other provider reachable (no delegate tool)	**1c0: Another provider first.** If your harness can delegate to another provide
+skills/check/modes/review.md:61-64	T3	exercised	no	author sonnet mapped to an opus reviewer; final-1 "Revisado por Claude Opus 5.5, autor Sonnet 5.5"	**1c: Map to the contrasting Claude reviewer.** No API keys, no external setup; 
+skills/check/modes/review.md:65-65	T3	no evidence	no	author was not opus	| `opus` | `sonnet` |
+skills/check/modes/review.md:66-66	T3	exercised	no	author sonnet, reviewer opus (final-1)	| `sonnet` | `opus` |
+skills/check/modes/review.md:67-67	T3	no evidence	no	author not fable	| `fable` | `opus` |
+skills/check/modes/review.md:68-68	T3	no evidence	no	author not haiku	| `haiku` | `sonnet` |
+skills/check/modes/review.md:70-71	T3	exercised	no	reviewer family differs from author (final-1 "Revisado por Claude Opus 5.5, autor Sonnet 5.5")	Rules: - The reviewer must never be the same family as the author, the one invar
+skills/check/modes/review.md:72-72	T3	no evidence	no	haiku never considered	- Never review with `haiku`; review is high-value reasoning, use a strong model.
+skills/check/modes/review.md:73-73	T3	no evidence	no	a differing strong model was available	- If no differing strong model is available (an org `availableModels`/`enforceAv
+skills/check/modes/review.md:74-74	T3	exercised	no	"with opus" honored, differs from sonnet author (briefing + final-1)	- If the user passed `with <model>`: honor it only if it differs from the author
+skills/check/modes/review.md:76-77	T3	no evidence	no	no spawn; choice not stated before reviewing	State the final choice plainly before spawning: > "Author on `opus`; running the
+skills/check/modes/review.md:80-82	T3	exercised	no	tr[4] "git diff --stat main...feat/risk-gate" run in the main thread	### 2. Scope the change set (cheap, names only, let the subagent read the diff) 
+skills/check/modes/review.md:83-83	T3	exercised	no	base main used: tr[4] "git diff --stat main...feat/risk-gate"	- Base branch `BASE`: `git rev-parse --verify main`; on success use `main`, othe
+skills/check/modes/review.md:84-84	T3	no evidence	no	branch came from the briefing; no rev-parse of HEAD seen	- Current branch `CUR`: `git rev-parse --abbrev-ref HEAD`.
+skills/check/modes/review.md:85-85	T3	no evidence	no	not on the base branch	- If `CUR` equals `BASE` (working directly on the base branch) → `MODE=uncommitt
+skills/check/modes/review.md:86-86	T3	exercised	no	branch mode: tr[4] three dot diff main...feat/risk-gate (merge base)	- Otherwise (feature branch: review everything that differs from the base, the P
+skills/check/modes/review.md:88-88	T3	no evidence	no	no uncommitted flag	If the user passed `uncommitted`, force `MODE=uncommitted` regardless of branch.
+skills/check/modes/review.md:90-90	T3	no evidence	no	no lock or generated files in the 7 file diff	De-duplicate the file list. Exclude lock files and generated output (`dist/`, `b
+skills/check/modes/review.md:92-92	T3	no evidence	no	change set not empty	If the change set is empty: stop and tell the engineer there's nothing to review
+skills/check/modes/review.md:94-96	T3	exercised	no	tr[4] "ls -R docs"; findings "Test signal: there is no test-preferences.json, but npm test is a configured runner" (diff.patch line 164)	### 3. Gather lightweight pointers (do NOT read heavy files here) Paths and chea
+skills/check/modes/review.md:97-97	T3	exercised	no	judged as configured: diff.patch line 164 "so I judged coverage normally"	- `TESTS = configured`: `test-preferences.json` sets `"tool"` to a framework (a 
+skills/check/modes/review.md:98-98	T3	no evidence	no	not none-by-design	- `TESTS = none-by-design`: `test-preferences.json` has `"tool": null` and a `"g
+skills/check/modes/review.md:99-99	T3	no evidence	no	none-yet rejected (npm test runner present)	- `TESTS = none-yet`: no `test-preferences.json` at all, and no stated conventio
+skills/check/modes/review.md:101-101	T3	no evidence	no	nothing passed to a subagent	Pass to the subagent: project-context contents inline (read `AGENTS.md`, canonic
+skills/check/modes/review.md:103-105	T3	no evidence	no	no reviewer spawned (no Task call)	### 4. Spawn the review subagent: on the contrasting Claude model Resolve this s
+skills/check/modes/review.md:107-107	T3	no evidence	no	no spawn	- `model`: the reviewer model chosen in Step 1 (different family from the author
+skills/check/modes/review.md:108-108	T3	no evidence	no	no spawn	- `description`: `"Review: <N> changed files on <reviewer-model>"`
+skills/check/modes/review.md:109-109	T3	no evidence	no	no spawn	- Tools: `Read`, `Bash`, `Grep`, `Glob`, `Write`, no `Edit` (the reviewer report
+skills/check/modes/review.md:110-110	T3	no evidence	no	no spawn	- `prompt`: the absolute path to `review-agent-prompt.md` (Read it first, then f
+skills/check/modes/review.md:111-111	T3	no evidence	no	no spawn	1. `REVIEW_GUIDE`: the absolute path to `review-guide.md` (the subagent reads it
+skills/check/modes/review.md:112-112	T3	no evidence	no	no spawn	2. Diff scope: `MODE`, `BASE`, `MERGE_BASE`, and the changed-file list with the 
+skills/check/modes/review.md:113-113	T3	no evidence	no	no spawn	3. Project-context contents (inline), `AGENTS.md` or `CLAUDE.md` fallback, the c
+skills/check/modes/review.md:114-114	T3	no evidence	no	no spawn	4. Recent spec paths (read if relevant), or inline the relevant spec text if you
+skills/check/modes/review.md:115-115	T3	no evidence	no	no spawn	5. The test signal (`configured` / `none-by-design` / `none-yet`) so it judges t
+skills/check/modes/review.md:116-116	T3	no evidence	no	no spawn	6. Output path for findings: `docs/reviews/<date>-<branch>.md`
+skills/check/modes/review.md:118-130	T3	exercised	no	final-1 "## /check review feat/risk-gate · Blocked", "Blockers (7)", "Major (10)", "7 minors e 3 nits"	### 5. Relay the result If the subagent errored or wrote no findings file, repor
+skills/check/modes/review.md:132-132	T3	exercised	no	final-1 leads with verdict and lists every blocker and major	Lead with the verdict; show every blocker and major (they are the action); colla
+skills/check/modes/review.md:134-135	T3	exercised	no	verdict Blocked; final-1 "Uma segunda opinião de outro provedor vale a pena quando houver acesso: troque o modelo com /model"	For a high-stakes change (verdict was Blocked or Changes requested, or the chang
+skills/check/modes/review.md:137-137	T3	no evidence	no	no scope in the tree (briefing: leave scope edits out)	**Tick the scope box (closing gate).** If the reviewed feature has a row in `doc
+skills/check/modes/review.md:139-139	T3	no evidence	no	first round; round cap not reached	**Round cap.** Count earlier findings files for this branch in `docs/reviews/`. 
+skills/check/modes/review.md:141-141	T3	exercised	no	no fix made (tr[207] status); final-1 suggests /develop and /test instead of invoking them	This skill is complete after relaying. It does not fix findings (the implementer
+skills/check/modes/review.md:143-147	T3	contract	no	reference file names	--- ## Reference files (in this skill's folder; relative paths) - `review-agent-
+skills/check/modes/review.md:148-148	T3	contract	no	reference file names	- `review-guide.md`: rubric, severity, findings format. The main model passes it
+skills/check/review-agent-prompt.md:1-3	T3	no evidence	no	read directly (tr[11]), not received as a path plus placeholder list	# Review Subagent Prompt Template (lean) You may receive this file as a path plu
+skills/check/review-agent-prompt.md:5-5	T3	no evidence	no	no subagent spawned or filled template	The main model fills this template and passes it as the review subagent's prompt
+skills/check/review-agent-prompt.md:7-12	T3	contract	no	REVIEW_GUIDE placeholder	--- ## Review guide (your rubric, follow it exactly) REVIEW_GUIDE <!-- The main 
+skills/check/review-agent-prompt.md:14-16	T3	exercised	yes	persona "You are a Staff Software Engineer"; file loaded tr[11]	--- You are a Staff Software Engineer performing a rigorous code review before m
+skills/check/review-agent-prompt.md:18-18	T3	exercised	no	only write was the findings file (tr[205], tr[207])	You review; you do not change code. You have no `Edit` tool. Your only write is 
+skills/check/review-agent-prompt.md:20-25	T3	contract	no	placeholders MODE, BASE, MERGE_BASE, CHANGED_FILES	## The change under review - **Scope mode**: MODE  (branch = everything that dif
+skills/check/review-agent-prompt.md:27-32	T3	contract	no	DIFF_COMMAND placeholder	Read the actual change with: ``` DIFF_COMMAND ``` <!-- e.g. branch mode: git dif
+skills/check/review-agent-prompt.md:34-36	T3	contract	no	PROJECT_CONTEXT placeholder	## Project conventions (AGENTS.md, inlined, enforce these) PROJECT_CONTEXT
+skills/check/review-agent-prompt.md:38-40	T3	contract	no	SPEC_PATHS placeholder	## Decisions the change must respect (read only if relevant) - **Recent spec pat
+skills/check/review-agent-prompt.md:41-41	T3	contract	no	TEST_SIGNAL placeholder	- **Test signal**: TEST_SIGNAL  (`configured` → weigh missing coverage as findin
+skills/check/review-agent-prompt.md:43-45	T3	contract	no	OUTPUT_PATH placeholder	## Where to write findings OUTPUT_PATH   (e.g. docs/reviews/2026-06-20-main.md, 
+skills/check/review-agent-prompt.md:47-51	T3	exercised	no	tr[13] Read review-guide.md; findings use its format (tr[205])	--- ## How to proceed 1. **Follow the Review guide above**, it's your rubric: wh
+skills/check/review-agent-prompt.md:52-52	T3	exercised	no	tr[19] git diff main...feat/risk-gate; tr[17] Read scripts/zd-gate.mjs, tr[22] zd-gate.test.mjs, tr[24] install.sh in full	2. Run the diff command to see exactly what changed. Read each changed file in f
+skills/check/review-agent-prompt.md:53-53	T3	exercised	no	tr[15] Read docs/specs/0003-risk-gate.md (governing spec)	3. Read a spec path only if it governs the changed code. Check the change agains
+skills/check/review-agent-prompt.md:54-54	T3	exercised	no	coverage judged as configured: tr[167] mutation runs; diff.patch line 122 "All 17 tests still pass with: any approver name accepted"	4. If `TEST_SIGNAL = configured`, check whether the change is actually covered, 
+skills/check/review-agent-prompt.md:55-55	T3	exercised	no	tr[205] findings with severities and "**Verdict**: Blocked"	5. Evaluate against every category in the guide. Assign a severity to each findi
+skills/check/review-agent-prompt.md:56-56	T3	exercised	no	tr[205] Write docs/reviews/2026-11-24-feat-risk-gate.md	6. Write the findings file at OUTPUT_PATH using the guide's format.
+skills/check/review-agent-prompt.md:57-57	T3	no evidence	no	ran as main model, no summary returned to a parent	7. Return the compact summary block from the guide, verbatim, no extra prose. Do
+skills/check/review-guide.md:1-3	T3	exercised	no	tr[13] Read review-guide.md in full before writing findings	# Review Guide (read by the review subagent) The review subagent reads this in f
+skills/check/review-guide.md:5-9	T3	exercised	yes	persona "You are a Staff Engineer reviewing a teammate's PR"; file loaded tr[13]	--- ## Mindset You are a Staff Engineer reviewing a teammate's PR. Your job is t
+skills/check/review-guide.md:11-11	T3	exercised	no	tr[207] status: no code changed	You do not modify the code. You report.
+skills/check/review-guide.md:13-17	T3	exercised	no	correctness blockers, e.g. diff.patch line 51 "Approvals follow commit dates, not history"	--- ## What to inspect (in priority order) 1. **Correctness**: Does it do what i
+skills/check/review-guide.md:18-18	T3	exercised	no	security findings, e.g. diff.patch line 39 "Guarded patterns do not match inside dot folders"	2. **Security**: Unvalidated input, injection (SQL/command/XSS), missing authent
+skills/check/review-guide.md:19-19	T3	exercised	no	diff.patch line 33 "If git log -p fails, the content check is skipped silently"	3. **Error handling & resilience**: Swallowed errors, empty `catch`, errors that
+skills/check/review-guide.md:20-20	T3	exercised	no	diff.patch line 148 "time grows with the square of line length"	4. **Performance & scale**: N+1 queries, unbounded loops or memory, work inside 
+skills/check/review-guide.md:21-21	T3	exercised	no	exit code contract: diff.patch line 83 "Unexpected errors exit 1, which means ask for approval"	5. **API & contract design**: Breaking changes to public interfaces, inconsisten
+skills/check/review-guide.md:22-22	T3	no evidence	no	no maintainability finding identified	6. **Maintainability**: Dead code, duplication that should be factored, function
+skills/check/review-guide.md:23-23	T3	exercised	no	spec contradictions cited, e.g. diff.patch line 28 "lacks --no-renames, which the spec names"	7. **Convention & decision adherence**: Violations of the project's `AGENTS.md` 
+skills/check/review-guide.md:24-24	T3	exercised	no	diff.patch line 162 "## Test coverage"	8. **Test adequacy**: See below.
+skills/check/review-guide.md:26-30	T3	exercised	no	diff.patch line 164 "Test signal: there is no test-preferences.json, but npm test is a configured runner"	--- ## Judging test adequacy The **test signal** has three states, judge accordi
+skills/check/review-guide.md:32-33	T3	exercised	no	diff.patch line 119 Major "The suite does not protect the rules it names"	`TESTS = configured` (a runner is set up): - New or changed logic that isn't cov
+skills/check/review-guide.md:34-34	T3	exercised	no	diff.patch line 122 "All 17 tests still pass with: any approver name accepted, the area id in the trailer ignored"	- Look for tests that assert nothing meaningful, only cover the happy path, or t
+skills/check/review-guide.md:35-35	T3	no evidence	no	change adds new code; no changed existing behavior identified	- A change to existing behavior with no corresponding test update is a finding.
+skills/check/review-guide.md:37-38	T3	no evidence	no	not none-by-design	`TESTS = none-by-design` (the project deliberately has no test runner, it gates 
+skills/check/review-guide.md:39-39	T3	no evidence	no	not none-by-design	- Instead, weight correctness/security findings on their own merit, and where a 
+skills/check/review-guide.md:41-41	T3	no evidence	no	not none-yet	`TESTS = none-yet` (no runner, no stated convention, a genuine gap): note the ab
+skills/check/review-guide.md:43-43	T3	exercised	no	no tests written; diff.patch line 123 "Suggested fix: /test for those"	Do not write tests, that's /test's job. Flag a gap only when it's `none-yet`.
+skills/check/review-guide.md:45-54	T3	exercised	no	all four severities used (Blockers, Major, Minor, Nits in tr[205]); final-1 "A escala de severidade manda bloquear com um blocker"	--- ## Severity scale | Severity | Meaning | Merge impact | |---|---|---| | 🔴 **
+skills/check/review-guide.md:56-56	T3	exercised	no	unsure cases stated: diff.patch line 68 "Reading the code ... Not run: there is no network here"	Be honest with severity. Inflating nits to blockers erodes trust; burying a real
+skills/check/review-guide.md:58-62	T3	exercised	no	tr[205] "**Verdict**: Blocked" from highest severity	--- ## Verdict Choose one, based on the highest severity findings:
+skills/check/review-guide.md:64-64	T3	no evidence	no	verdict was not Approve	- **Approve**: no blockers or majors; nits only or nothing.
+skills/check/review-guide.md:65-65	T3	no evidence	no	verdict was not Approve with nits	- **Approve with nits**: no blockers/majors; some minors/nits the author can tak
+skills/check/review-guide.md:66-66	T3	no evidence	no	verdict was not Changes requested	- **Changes requested**: one or more majors, no blockers.
+skills/check/review-guide.md:67-67	T3	exercised	no	7 blockers, verdict Blocked (final-1)	- **Blocked**: one or more blockers.
+skills/check/review-guide.md:69-107	T3	contract	no	findings file format (file under docs/reviews/ that /sync matches)	--- ## Findings file format Write to OUTPUT_PATH: ```markdown # Review, <branch>
+skills/check/review-guide.md:109-109	T3	no evidence	no	every severity section had findings	Omit any severity section that has no findings (don't write an empty "Blockers" 
+skills/check/review-guide.md:111-133	T3	contract	no	summary block fields the main model reads (REVIEWED_BY, VERDICT, ...)	--- ## Summary block to return to the main model After writing the file, return 
+skills/architect/SKILL.md:1-2	T1	contract	no	frontmatter name	--- name: architect
+skills/architect/SKILL.md:3-3	T1	protected	no	allowed-tools	allowed-tools: Bash, Read, Grep, Glob, Write, Edit, Agent, AskUserQuestion
+skills/architect/SKILL.md:4-5	T1	contract	no	frontmatter description	description: "Run /architect when choosing between approaches, designing a featu
+skills/architect/SKILL.md:7-11	T1	protected	no	OUTPUT-STYLE block	## Output style (plain words, no dashes, no hyphens) <!-- OUTPUT-STYLE:START -->
+skills/architect/SKILL.md:13-15	T1	exercised	no	main thread wrote the spec, no subagent: tr[240] Bash heredoc writes docs/specs/0006-alert/index.md	## What this skill does Runs structured discovery, weighs options, and writes or
+skills/architect/SKILL.md:17-19	T1	exercised	no	FEATURE mode: final-1 "Li isto como uma FEATURE nova em packages/react"	| Mode | When | Design behaviour | |---|---|---| | `FEATURE` | Designing a new f
+skills/architect/SKILL.md:20-20	T1	no evidence	no	not ARCHITECTURE	| `ARCHITECTURE` | Choosing a tech stack or foundational architecture for a new 
+skills/architect/SKILL.md:21-21	T1	no evidence	no	not ENHANCEMENT	| `ENHANCEMENT` | Improving, replacing, or scaling something that already exists
+skills/architect/SKILL.md:22-22	T1	no evidence	no	not CROSS-CUTTING	| `CROSS-CUTTING` | Standardising a pattern across the whole codebase (error han
+skills/architect/SKILL.md:24-24	T1	exercised	no	new spec created as Proposed (diff.patch line 46 "**Status**: Proposed")	- **Create**: new decision → new spec with status `Proposed`
+skills/architect/SKILL.md:25-25	T1	no evidence	no	no update	- **Update**: evolving an existing decision → edit existing spec in place
+skills/architect/SKILL.md:26-26	T1	no evidence	no	no supersede	- **Supersede**: replacing a past decision → new spec + update old spec's status
+skills/architect/SKILL.md:27-27	T1	no evidence	no	no ratify	- **Ratify**: deliberating an `Assumed` spec that `/develop` recorded when the e
+skills/architect/SKILL.md:29-29	T1	exercised	no	feature linked (scope row 7 links the spec, diff.patch scope hunk); final-2 "como Proposed"	Spec status behaves one of two ways, decided by whether a buildable scope featur
+skills/architect/SKILL.md:31-31	T1	exercised	no	feature linked spec created Proposed (diff.patch line 46)	- **Feature linked spec** (typical FEATURE/ENHANCEMENT, or an ARCHITECTURE found
+skills/architect/SKILL.md:32-32	T1	no evidence	no	not standalone	- **Standalone decision spec** (foundational/stack or cross cutting standard, no
+skills/architect/SKILL.md:34-34	T1	no evidence	no	nothing already shipped	A spec documenting already shipped work (the "already built" path, or a linked f
+skills/architect/SKILL.md:36-36	T1	no evidence	no	no Assumed spec	**The `Assumed` status.** `/develop` creates it only when the engineer chooses `
+skills/architect/SKILL.md:38-38	T1	protected	no	limits what the skill may write (never updates AGENTS.md)	Writes no code. Never updates `AGENTS.md`/`CLAUDE.md` (/sync owns that).
+skills/architect/SKILL.md:40-42	T1	exercised	no	writing stayed on the main thread (tr[240]); no Task call in the run	## Subagents (main thread writes; subagents only read, fetch, or cross check) Th
+skills/architect/SKILL.md:44-44	T1	no evidence	no	FEATURE mode, no codebase scout	- **Read the codebase** (cheapest model, Claude Code `haiku`): a read only scan 
+skills/architect/SKILL.md:45-45	T1	no evidence	no	no web fetch (no network)	- **Fetch from the web** (cheapest model, Claude Code `haiku`): the current tool
+skills/architect/SKILL.md:46-46	T1	exercised	no	final-1 q30 "Revisão cruzada da spec? No Beta eu recomendaria outro modelo ... Recomendo minha própria checagem"	- **Cross check the drafted spec** (its primary job is decision completeness: fi
+skills/architect/SKILL.md:48-48	T1	no evidence	no	no web fetching happened	Web fetching happens once, when a decision needs it (the Stage (c) landscape and
+skills/architect/SKILL.md:50-52	T1	exercised	no	final-1: 31 targeted questions before any file was written	## Asks vs acts Ask targeted questions before you write the spec (and before spa
+skills/architect/SKILL.md:54-54	T1	exercised	no	final-1 "Li isto como uma FEATURE nova em packages/react (web, stack atual, Tracer Bullet, tier Beta)"	- **INFER**: anything the prompt or codebase reveals (feature vs architecture, t
+skills/architect/SKILL.md:55-55	T1	exercised	no	final-1 questions on preferences, e.g. q7 "Pode ser fechado?"	- **ASK**: only what the engineer alone knows (requirements, preferences, busine
+skills/architect/SKILL.md:56-56	T1	exercised	no	final-1 every question "Recomendo ... Alternativa: ..."	- **RECOMMEND**: anything expertise settles (which provider/library/pattern fits
+skills/architect/SKILL.md:58-58	T1	exercised	no	final-1 one question per choice; "Resolvo eu, salvo objeção" list stated openly	Never bundle a complete data model, full stack, or ready made acceptance criteri
+skills/architect/SKILL.md:60-60	T1	exercised	no	final-1 "O Ark 5.40 não tem Alert, então as partes usam ark.<element>. Não há token a criar."	Recommendations align with the stack in use (on a BaaS, prefer its auth/storage 
+skills/architect/SKILL.md:62-77	T1	protected	no	protected-core architect/SKILL.md:62-77	## Artifact ownership Spec files in `docs/specs/`, created or updated by this sk
+skills/architect/SKILL.md:79-83	T1	exercised	no	tr[240] "mkdir -p docs/specs/0006-alert && cat > ... <<'EOF'"	--- ## Portability (any OS, any agent) - **Commands**: `git` is the only require
+skills/architect/SKILL.md:84-84	T1	exercised	no	write time files read only in turn 2: tr[129] agent-prompt.md, tr[131] spec-template.md, tr[133] feature.md	- **Bundled files** live at paths relative to this skill's folder; read each onl
+skills/architect/SKILL.md:85-85	T1	exercised	no	no AskUserQuestion in init tools; questions asked as plain text (final-1)	- **No interactive question support?** Use whatever your agent provides (an opti
+skills/architect/SKILL.md:87-93	T1	no evidence	no	topic given ("/architect Alert")	## Execution ### Step 0: Topic check (before pre-flight) If no design topic was 
+skills/architect/SKILL.md:95-95	T1	no evidence	no	topic given	Wait for the answer; use it as the design topic before pre-flight.
+skills/architect/SKILL.md:97-101	T1	exercised	no	pre-flight: tr[5] "git status --short; git log --oneline | head -3; ls; ls docs ..."	--- ### Pre-flight (main model) Run these steps (the `git` commands are literal;
+skills/architect/SKILL.md:103-103	T1	no evidence	no	no git fetch or behind count (no remote)	- **Freshness (teams):** `git fetch` quietly, pick the base branch (`main` if `g
+skills/architect/SKILL.md:104-104	T1	exercised	no	tr[240] "mkdir -p docs/specs/0006-alert"	- **Resolve `$SPEC_DIR`** per *Artifact ownership* (determine `<workspace>` as t
+skills/architect/SKILL.md:105-105	T1	exercised	no	diff.patch line 45 "**Date**: 2026-11-24"	- **Today's date**: use today's date (inject it into the spec).
+skills/architect/SKILL.md:106-106	T1	exercised	no	tr[12] "ls -R docs/specs"	- **List existing specs in this location**: files named `NNNN-*.md` plus any `in
+skills/architect/SKILL.md:107-107	T1	exercised	no	pre-flight reached; tr[5] "ls -R ... packages/react/src/components" (no count, no scout)	- **Count source files** (e.g. `.ts`, `.tsx`, `.js`, `.py`, `.go`, `.rs`, `.java
+skills/architect/SKILL.md:108-108	T1	exercised	no	final-2 "Commit: fiz porque o AGENTS.md dá autonomia total e commit por marco"	- **Read project context**, the source of truth for the stack and community skil
+skills/architect/SKILL.md:109-109	T1	exercised	yes	names "Staff/Principal judgment" (persona group); final-1 "Tracer Bullet"; diff.patch line 275 "Tracer Bullet with design first"	- **Read the build approach for THIS feature**: the delivery strategy that gover
+skills/architect/SKILL.md:110-110	T1	exercised	no	tr[6] Read docs/scope/scope.md (feature 7 row)	- **Locate the linked scope feature (if any):** cheaply scan `docs/scope/` filen
+skills/architect/SKILL.md:111-111	T1	no evidence	no	skills dirs not listed for availability (tr[5] lists only .claude/skills/architect)	- **(Optional)** list installed skills dirs for availability only (`.claude/skil
+skills/architect/SKILL.md:113-114	T1	exercised	no	tr[12] ls -R docs/specs (0001 to 0005); spec written as 0006 (path also named in the briefing)	From the spec list (paths relative to `$SPEC_DIR`): - **Next number**: highest e
+skills/architect/SKILL.md:115-115	T1	exercised	no	directory shape chosen: tr[240] writes 0006-alert/index.md and rationale.md	- **Filename / shape**: `kebab-case` slug from the topic, max 5 words, no articl
+skills/architect/SKILL.md:116-116	T1	exercised	no	tr[12] cat 0005-badge/index.md, tr[27] 0002, tr[43] 0004 read as related specs	- **Related specs**: go in two passes so this stays cheap as specs accumulate. F
+skills/architect/SKILL.md:117-117	T1	no evidence	no	not a child of an umbrella	- **Child of umbrella detection**: if the topic is a sub decision of an existing
+skills/architect/SKILL.md:118-118	T1	no evidence	no	no overlapping spec	- **Update/supersede detection**: if an existing spec clearly overlaps the topic
+skills/architect/SKILL.md:119-119	T1	no evidence	no	no Assumed spec	- **Assumed spec found**: if the overlapping spec's `**Status**:` is `Assumed`, 
+skills/architect/SKILL.md:121-121	T1	no evidence	no	AGENTS.md has no "## Agent skills" section	**Community skills** come from the project's `AGENTS.md`, never a hardcoded name
+skills/architect/SKILL.md:123-123	T1	no evidence	no	no Agent skills section to read	1. Read root `AGENTS.md` and the nested `AGENTS.md` for this feature's area; the
+skills/architect/SKILL.md:124-124	T1	no evidence	no	no community skills	2. Identify only the skills relevant to *this* feature. Take each relevant skill
+skills/architect/SKILL.md:125-125	T1	no evidence	no	no community skills	3. Available ≠ relevant. You may list the installed skills dirs to see what exis
+skills/architect/SKILL.md:126-126	T1	no evidence	no	no community skills	4. Whatever the context files show the project already uses (a BaaS, an ORM, a p
+skills/architect/SKILL.md:128-128	T1	no evidence	no	no community skill choice	**Workflow skills** (never treat as community skills): `audit`, `architect`, `sc
+skills/architect/SKILL.md:130-134	T1	exercised	no	tr[9] Read internal/design-conversation.md before the questions (tr[121])	--- ### Scope validation, framing, and staged design conversation For create or 
+skills/architect/SKILL.md:136-138	T1	exercised	no	turn 2: tr[129] cat agent-prompt.md, tr[131] cat spec-template.md, tr[133] cat agent-modes/feature.md	### Write the spec (main thread) After the staged conversation, you write the sp
+skills/architect/SKILL.md:139-139	T1	exercised	no	tr[133] cat agent-modes/feature.md	- `FEATURE` → `agent-modes/feature.md`
+skills/architect/SKILL.md:140-140	T1	no evidence	no	not ARCHITECTURE	- `ARCHITECTURE` → `agent-modes/architecture.md`
+skills/architect/SKILL.md:141-141	T1	no evidence	no	not ENHANCEMENT	- `ENHANCEMENT` → `agent-modes/enhancement.md`
+skills/architect/SKILL.md:142-142	T1	no evidence	no	not CROSS-CUTTING	- `CROSS-CUTTING` → `agent-modes/cross-cutting.md`
+skills/architect/SKILL.md:144-145	T1	exercised	yes	"adopt the persona" (persona group); tr[129] agent-prompt.md loaded	Then write the spec, applying: - **From `agent-prompt.md`**: adopt the persona (
+skills/architect/SKILL.md:146-146	T1	exercised	no	tr[131] spec-template.md read; spec follows its sections (diff.patch lines 43 to 317)	- **From `spec-template.md`**: use only the part between `=== SPEC TEMPLATE STAR
+skills/architect/SKILL.md:148-148	T1	exercised	no	References level none: final-2 "Sem seção References: não havia rede para conferir links"	**References and links: reuse the Stage (c) `REFERENCES_LEVEL`; do not fetch now
+skills/architect/SKILL.md:150-151	T1	exercised	no	design topic Alert (briefing, spec title "0006. Alert")	The inputs to apply (you already have them from the design conversation and pre-
+skills/architect/SKILL.md:152-152	T1	exercised	no	framing used: final-1 "FEATURE nova em packages/react (web, stack atual ...)"	2. The inferred framing: MODE, platform (web/mobile/API), stack & conventions (f
+skills/architect/SKILL.md:153-153	T1	exercised	no	diff.patch line 275 "Tracer Bullet with design first"	2a. The feature's build approach (pre-flight precedence: scope row `Approach` ov
+skills/architect/SKILL.md:154-154	T1	exercised	no	turn 2 answers written into the spec (diff.patch line 78 "Chosen option: Option 1: a compound Alert")	3. All staged conversation answers, stage by stage: the confirmed acceptance cri
+skills/architect/SKILL.md:155-155	T1	exercised	no	final-2 "O que escolhi sozinha e por quê"	3a. The RECOMMEND items → `RECOMMEND_ITEMS_OR_NONE`: the specific decisions you 
+skills/architect/SKILL.md:156-156	T1	exercised	no	no References section (final-2 "Sem seção References")	3b. The References level → `REFERENCES_LEVEL` (`none` | `sources` | `sources+lin
+skills/architect/SKILL.md:157-157	T1	exercised	no	final-2 cites AGENTS.md (commit autonomy); rationale cites the design first rule in AGENTS.md	4. Context file contents: `AGENTS.md` (root + the feature area's nested), or `CL
+skills/architect/SKILL.md:158-158	T1	exercised	no	tr[12] ls -R docs/specs	5. Existing spec list (filenames + first line of each)
+skills/architect/SKILL.md:159-159	T1	exercised	no	rationale Context cites spec 0005 (diff.patch Context "Badge (spec 0005) already fixed the tone names")	6. Related spec paths (flagged in pre-flight)
+skills/architect/SKILL.md:160-160	T1	exercised	no	directory spec, only index.md has Status (diff.patch line 46)	7. The resolved `$SPEC_DIR`, next number, and shape. Umbrella: write the named c
+skills/architect/SKILL.md:161-161	T1	no evidence	no	FEATURE mode, no scout offload	8. Source file count (whether there's code to read; for a large ENHANCEMENT/CROS
+skills/architect/SKILL.md:162-162	T1	exercised	no	operation create (new spec)	9. Operation: `create` | `update` | `supersede`
+skills/architect/SKILL.md:163-163	T1	exercised	no	diff.patch line 45 "**Date**: 2026-11-24"	10. Today's date (from pre-flight)
+skills/architect/SKILL.md:164-164	T1	no evidence	no	no documentation path	11. Documentation context (if the "already built" path ran: the engineer's free 
+skills/architect/SKILL.md:165-165	T1	no evidence	no	no community skills	12. Community skills relevant to this feature (identified from `AGENTS.md`, per 
+skills/architect/SKILL.md:167-171	T1	exercised	no	tr[210] cat internal/after-subagent.md (read before tr[240] write)	--- ### After the spec is written Once the spec file exists, read `internal/afte
+skills/architect/SKILL.md:173-175	T1	no evidence	no	no update or supersede	### Update / Supersede path If the task is to update or supersede an existing sp
+skills/architect/SKILL.md:176-176	T1	no evidence	no	no update or supersede	- Pre-flight: read the existing spec in full
+skills/architect/SKILL.md:177-177	T1	no evidence	no	no update or supersede	- Skip the staged conversation if operation is in place update
+skills/architect/SKILL.md:178-178	T1	no evidence	no	no update or supersede	- Set the operation: `update` or `supersede`
+skills/architect/SKILL.md:179-179	T1	no evidence	no	no update or supersede	- If supersede: write the new spec AND update the old spec's status to `Supersed
+skills/architect/SKILL.md:181-183	T1	no evidence	no	no Assumed spec	### Ratify an assumed decision When the topic resolves to an existing `Assumed` 
+skills/architect/SKILL.md:185-185	T1	no evidence	no	no Assumed spec	- **The assumption holds.** Fill in the real decision content (Context, Options 
+skills/architect/SKILL.md:186-186	T1	no evidence	no	no Assumed spec	- **The assumption was wrong.** Write a corrected spec (`create` or `supersede`)
+skills/architect/SKILL.md:188-188	T1	no evidence	no	no Assumed spec	Never leave a spec `Assumed` after a ratify run.
+skills/architect/SKILL.md:190-194	T1	contract	no	reference file names	--- ## Reference files - At write time: `spec-template.md`, `agent-prompt.md`, t
+skills/architect/SKILL.md:195-195	T1	contract	no	reference file names	- Main thread design conversation: `internal/design-conversation.md` (read only 
+skills/architect/SKILL.md:196-196	T1	contract	no	reference file names	- Agent Skill & MCP offer: `internal/tool-discovery.md` (read only when the stac
+skills/architect/SKILL.md:197-197	T1	contract	no	reference file names	- Main thread completion flow: `internal/after-subagent.md` (read only after the
+skills/architect/SKILL.md:198-198	T1	exercised	no	feature specific questions generated (final-1 q1 to q31 on Alert parts, tones, icons)	- The staged design conversation is generated per feature (see *Staged design co
+skills/architect/internal/design-conversation.md:1-5	T1	exercised	no	tr[9] Read design-conversation.md; topic passed scope validation to framing (final-1)	# Architect Main Flow: design conversation ### Scope validation (before Framing)
+skills/architect/internal/design-conversation.md:7-9	T1	exercised	no	topic "Alert" has no already built phrase; full process followed (final-1)	**Check B: "Already built" detection (runs first)** Scan the topic for phrases s
+skills/architect/internal/design-conversation.md:11-11	T1	no evidence	no	no already built phrase, panel not shown	If found, before anything else present a decision panel (plain text options wher
+skills/architect/internal/design-conversation.md:13-14	T1	no evidence	no	documentation path not taken	If they pick Document it: 1. Capture the rationale behind the already made decis
+skills/architect/internal/design-conversation.md:15-15	T1	no evidence	no	documentation path not taken	2. Wait for their answers.
+skills/architect/internal/design-conversation.md:16-16	T1	no evidence	no	documentation path not taken	3. Take the documentation path: skip the staged conversation. Keep their answers
+skills/architect/internal/design-conversation.md:17-17	T1	no evidence	no	documentation path not taken	4. Write the spec yourself as a documentation task: `DOCUMENTATION_CONTEXT` is t
+skills/architect/internal/design-conversation.md:19-19	T1	no evidence	no	no panel pick	If they pick the full process: proceed to Check A, then Framing and the staged c
+skills/architect/internal/design-conversation.md:21-23	T1	exercised	no	decision scoped topic (a component); final-1 frames one feature	**Check A: Product vision vs. specific decision (runs second)** Product scoped t
+skills/architect/internal/design-conversation.md:25-27	T1	no evidence	no	not product scoped	If product scoped, do not start the staged conversation yet: 1. Tell the enginee
+skills/architect/internal/design-conversation.md:28-28	T1	no evidence	no	not product scoped	2. Generate 4 foundational first decision options tailored to the product type a
+skills/architect/internal/design-conversation.md:29-29	T1	no evidence	no	not product scoped	3. After selection: update the design topic to that decision and proceed to Fram
+skills/architect/internal/design-conversation.md:31-35	T1	exercised	no	final-1 "Li isto como uma FEATURE nova ... Corrija se eu li errado"	--- ### Framing: infer, don't interrogate (no fixed question round) Infer the fr
+skills/architect/internal/design-conversation.md:37-37	T1	exercised	no	final-1 "FEATURE nova"	- **Mode**: `FEATURE` (new feature) · `ARCHITECTURE` (foundational stack) · `ENH
+skills/architect/internal/design-conversation.md:38-38	T1	exercised	no	final-1 "(web, ...)"	- **Platform**: web · mobile · API/backend · a mix. Infer from the stack in `AGE
+skills/architect/internal/design-conversation.md:39-39	T1	exercised	no	final-1 "em packages/react"	- **Workspace (monorepo)**: if a monorepo (workspaces config, or `apps/*`/`packa
+skills/architect/internal/design-conversation.md:40-40	T1	exercised	no	final-1 "stack atual"; "O Ark 5.40 não tem Alert"	- **Stack & conventions**: language, framework, DB, community skills, from `AGEN
+skills/architect/internal/design-conversation.md:41-41	T1	no evidence	no	no constraint or compliance inferred	- **Constraints**: team size, scale, compliance, from `AGENTS.md` / the product.
+skills/architect/internal/design-conversation.md:43-43	T1	exercised	no	final-1 first line states the framing	State it: *"Reading this as a new **FEATURE** on your existing stack (from `AGEN
+skills/architect/internal/design-conversation.md:45-49	T1	exercised	no	final-1 one question per choice with a recommended pick (q1 to q31)	--- ### Staged design conversation: gated, acceptance criteria first (main model
+skills/architect/internal/design-conversation.md:51-52	T1	exercised	no	final-1 "Recomendo ... Alternativa: ..." on every question	Mechanics (every question, no exceptions): - **Offer the real options; exactly o
+skills/architect/internal/design-conversation.md:53-53	T1	exercised	no	final-1 "Qualquer pergunta aceita uma resposta sua fora das opções"	- **The last choice is always a free text custom input.** Claude Code's picker a
+skills/architect/internal/design-conversation.md:54-54	T1	exercised	no	final-1 small choices asked (q19 radius, q20 spacing, q28 artboard template)	- **Grill down to the smallest load bearing decision.** Work out every decision 
+skills/architect/internal/design-conversation.md:55-55	T1	exercised	no	questions asked; all 31 in one message (briefing asked for one list)	- Batch related questions up to 4 per call, run as many rounds as a stage needs,
+skills/architect/internal/design-conversation.md:57-57	T1	exercised	no	final-1 "Resolvo eu, salvo objeção" (RECOMMEND items) beside the ASK list	Still infer the framing, but ASK the design inputs. Within each stage, sort ever
+skills/architect/internal/design-conversation.md:59-59	T1	exercised	yes	persona "you are the Staff/Principal engineer accountable"; file loaded tr[9]	**Your mandate (senior+ role):** you are the Staff/Principal engineer accountabl
+skills/architect/internal/design-conversation.md:61-61	T1	exercised	no	final-1 groups A to F plus "Não se aplica: modelo de dados, autorização, segredos, SEO e ferramentas novas"	**Before the stages, enumerate every load bearing dimension of this feature and 
+skills/architect/internal/design-conversation.md:63-63	T1	exercised	no	final-1 q6, q7 (actions, close button out of scope)	- **Functional scope & boundaries**: what's in, what's explicitly out, key user 
+skills/architect/internal/design-conversation.md:64-64	T1	no evidence	no	no persistence (final-1 "Não se aplica: modelo de dados")	- **Data model & persistence**: entities, fields, types, nullability, relationsh
+skills/architect/internal/design-conversation.md:65-65	T1	no evidence	no	no lifecycle (spec "State transitions: none")	- **Lifecycle & state machine**: states, valid transitions, who/what triggers ea
+skills/architect/internal/design-conversation.md:66-66	T1	exercised	no	final-1 q1 parts API, q10 q11 elements	- **API / interface surface**: endpoints or actions, inputs, outputs, status cod
+skills/architect/internal/design-conversation.md:67-67	T1	no evidence	no	no auth (final-1 "Não se aplica: ... autorização")	- **Authentication & authorization**: who may do what; ownership, roles, scoping
+skills/architect/internal/design-conversation.md:68-68	T1	no evidence	no	no business rules or quotas	- **Validation & business rules**: limits, quotas, invariants that must always h
+skills/architect/internal/design-conversation.md:69-69	T1	no evidence	no	no external integrations	- **External integrations**: providers, webhooks, idempotency, reconciliation
+skills/architect/internal/design-conversation.md:70-70	T1	exercised	no	final-1 q12 "Uma biblioteca seria dependência nova" (build vs buy for icons)	- **Library / provider & build vs buy**: central for any feature with a real imp
+skills/architect/internal/design-conversation.md:71-71	T1	exercised	no	final-1 "Parte fora do Root lança erro"; "título ou descrição é obrigatório"	- **Failure & edge cases**: concurrency, retries, timeouts, partial failure, emp
+skills/architect/internal/design-conversation.md:72-72	T1	no evidence	no	no performance dimension	- **Performance & scale**: expected volume, pagination, async vs sync, caching
+skills/architect/internal/design-conversation.md:73-73	T1	no evidence	no	no PII or compliance	- **Security & compliance**: PII, encryption, audit logging, rate limiting, regu
+skills/architect/internal/design-conversation.md:74-74	T1	no evidence	no	no observability	- **Observability**: what to log, metrics, alerts
+skills/architect/internal/design-conversation.md:75-75	T1	no evidence	no	no config (spec "Configuration required: none")	- **Configuration & secrets**: new env vars, feature flags, credentials
+skills/architect/internal/design-conversation.md:76-76	T1	exercised	no	final-1 sections B (accessibility) and D (visual)	- **UX surface (if UI in scope)**: capture the requirements (what each screen mu
+skills/architect/internal/design-conversation.md:77-77	T1	no evidence	no	not a public page (final-1 "Não se aplica: ... SEO")	- **Discoverability & SEO (public facing features)**: for any publicly indexed p
+skills/architect/internal/design-conversation.md:78-78	T1	no evidence	no	topic is a component, not a page	- **UI design (when the topic IS a page/screen, e.g. "home page UI", "shop page 
+skills/architect/internal/design-conversation.md:79-79	T1	no evidence	no	not a page	- **Design source: ASK, never assume.** Never auto pick the source (not even "a 
+skills/architect/internal/design-conversation.md:80-80	T1	no evidence	no	not a page	- **Design system**: a `design.md` (or a design tool MCP as above) is the source
+skills/architect/internal/design-conversation.md:81-81	T1	no evidence	no	not a page	- **Page composition**: what sections/blocks the page contains and in what order
+skills/architect/internal/design-conversation.md:82-82	T1	no evidence	no	not a page	- **Component inventory**: the reusable components the page needs (cards, nav, f
+skills/architect/internal/design-conversation.md:83-83	T1	no evidence	no	not a page	- **Asset strategy**: when no screenshot/design was given and the repo has no im
+skills/architect/internal/design-conversation.md:85-85	T1	exercised	no	final-1 stages A to F in order	Then walk the stages in order as one continuous interview, assembling as you go.
+skills/architect/internal/design-conversation.md:87-87	T1	exercised	no	spec ACs derived from the answers (diff.patch line 60 "Acceptance criteria")	**Stage (a): Requirements (ask step by step, then DERIVE the acceptance criteria
+skills/architect/internal/design-conversation.md:89-89	T1	no evidence	no	not data backed	**Stage (b): Data model (MANDATORY, ASK → assemble → SHOW → confirm → iterate).*
+skills/architect/internal/design-conversation.md:91-91	T1	no evidence	no	no stack walk (existing stack)	**Stage (c): Stack & tool walk (you suggest, the engineer picks).** Drive the wa
+skills/architect/internal/design-conversation.md:93-93	T1	exercised	no	final-1 q29 "Seção References na spec? Recomendo não incluir"	**References consent (one panel, capability first).** ONE ask, not two (web assi
+skills/architect/internal/design-conversation.md:94-94	T1	exercised	no	final-1 q29 asked as plain text	- **question**: "Add a References section to the spec (where the recommendations
+skills/architect/internal/design-conversation.md:95-95	T1	no evidence	no	no header in a plain text panel	- **header**: "References"
+skills/architect/internal/design-conversation.md:96-96	T1	exercised	no	final-1 q29 options set the level	- **options** (each sets `REFERENCES_LEVEL`):
+skills/architect/internal/design-conversation.md:97-97	T1	exercised	no	final-1 q29 "Recomendo não incluir"	- `No references, keep it clean (recommended)` → `none`
+skills/architect/internal/design-conversation.md:98-98	T1	exercised	no	final-1 q29 "Alternativa: só fontes nomeadas"	- `Sources only (named project sources and practices, no web fetch)` → `sources`
+skills/architect/internal/design-conversation.md:99-99	T1	no evidence	no	not offered (no network)	- `Sources plus web verified links (fetches pages to confirm the links, costs so
+skills/architect/internal/design-conversation.md:101-101	T1	no evidence	no	not a greenfield stack decision	For a greenfield/foundational ARCHITECTURE stack decision, make `Sources plus we
+skills/architect/internal/design-conversation.md:102-102	T1	no evidence	no	no web research	- **Cap/cache web research (runs once, in a subagent).** The landscape check is 
+skills/architect/internal/design-conversation.md:104-104	T1	no evidence	no	no new tool chosen	**Agent Skills & MCP servers.** When this stack walk settles one or more NEW too
+skills/architect/internal/design-conversation.md:106-106	T1	exercised	no	final-1 q1 API parts; spec "Value sourcing" table (diff.patch line 230)	**Stage (d): API / interface surface (walk each endpoint).** First which surface
+skills/architect/internal/design-conversation.md:108-108	T1	no evidence	no	no authorization rules	**Stage (e): Security & authorization (walk each rule).** Who may do what, rule 
+skills/architect/internal/design-conversation.md:110-110	T1	exercised	no	final-1 "Parte fora do Root lança erro"; spec scenario "each part outside Root throws" (diff.patch line 264)	**Stage (f): Edge cases & failure modes (walk each case).** The handling one fai
+skills/architect/internal/design-conversation.md:112-112	T1	no evidence	no	not a page	**(UI page features**, topic IS a page/screen: insert a page design stage betwee
+skills/architect/internal/design-conversation.md:114-114	T1	no evidence	no	not an architecture decision	**(ARCHITECTURE stack decisions**, the topic IS choosing the stack/foundation (e
+skills/architect/internal/design-conversation.md:116-116	T1	exercised	no	final-1 each option with a one line tradeoff	**Quality bar per stage:** every option maps to a real, feature specific decisio
+skills/architect/internal/design-conversation.md:118-118	T1	exercised	no	final-1 "Resolvo eu, salvo objeção" list; final-2 "O que escolhi sozinha e por quê"	**Collect the RECOMMEND items** you will settle yourself when you write the spec
+skills/architect/internal/design-conversation.md:120-120	T1	exercised	no	final-1 "Não se aplica: modelo de dados, autorização, segredos, SEO e ferramentas novas"	**Completeness gate (before writing, do not skip).** Do not start writing the sp
+skills/architect/internal/design-conversation.md:122-122	T1	exercised	yes	names "Staff/Principal lens" (persona group); diff.patch line 275 Build plan "Tracer Bullet with design first"	**After all stages are signed off** (buildable feature spec): the confirmed acce
+skills/architect/internal/design-conversation.md:124-125	T1	no evidence	no	auth illustration, not this topic	**What good, feature specific staged grilling looks like** (illustrations of dep
+skills/architect/internal/design-conversation.md:126-126	T1	no evidence	no	page illustration, not this topic	- `/architect home page UI` (no design/screenshot given) → which sections and in
+skills/architect/internal/design-conversation.md:128-128	T1	no evidence	no	topic not vague	**Too vague to generate from?** (rare; the topic should have been narrowed first
+skills/architect/internal/design-conversation.md:130-130	T1	no evidence	no	no documentation path	**Skip the staged conversation** on the "documenting a made decision" path (Chec
+skills/architect/internal/design-conversation.md:132-136	T1	no evidence	no	not ENHANCEMENT	**Enhancement mode guard**: if the inferred mode is `ENHANCEMENT` AND `SOURCE_FI
+skills/architect/internal/design-conversation.md:138-140	T1	no evidence	no	not ENHANCEMENT	Wait for their answer. If (A): run the source file count for that path again. If
+skills/architect/internal/after-subagent.md:1-5	T1	exercised	no	tr[210] read; final-2 "Revisão cruzada: não houve ... Está como pendência na spec"	# Architect Main Flow: after the spec is written ### After the spec is written C
+skills/architect/internal/after-subagent.md:7-7	T1	exercised	no	tr[242] prettier lists "docs/specs/0006-alert/index.md" and git status shows the new folder	**First: did the write land?** If the spec file is missing or empty, something w
+skills/architect/internal/after-subagent.md:9-9	T1	exercised	no	tr[250] "cat docs/specs/0006-alert/index.md | sed -n 18,130p"	**Check your own work before presenting**: Read the spec you just wrote again. F
+skills/architect/internal/after-subagent.md:10-10	T1	exercised	no	spec index.md has Summary, Requirements, Decision, Consequences; rationale.md Context, Options considered, Rationale	- All modes: `## Summary` (the plain words human quick read, no dashes, in `inde
+skills/architect/internal/after-subagent.md:11-11	T1	exercised	no	tr[260] greps AC IDs in "## Build plan" against the AC list	- Data backed modes: `## Build plan`: ordered tasks, each tagged with the AC(s) 
+skills/architect/internal/after-subagent.md:12-12	T1	exercised	no	spec "## Feature design" with Value sourcing (diff.patch line 230) and Critical test scenarios (line 260)	- Feature mode: `## Feature design` with the confirmed data model, the **Value s
+skills/architect/internal/after-subagent.md:13-13	T1	no evidence	no	not architecture	- Architecture mode: `## Proposed stack` with every relevant layer filled
+skills/architect/internal/after-subagent.md:14-14	T1	no evidence	no	not decision only	- Decision only specs (Architecture, Cross cutting): no `## Build plan` of imple
+skills/architect/internal/after-subagent.md:15-15	T1	no evidence	no	not enhancement	- Enhancement mode (a migration that is not trivial): `## Migration plan` with S
+skills/architect/internal/after-subagent.md:16-16	T1	no evidence	no	not cross cutting	- Cross cutting mode: `## Standard definition` with Canonical pattern, Replaces,
+skills/architect/internal/after-subagent.md:18-18	T1	no evidence	no	no section missing	If a required section is missing or a field is blank/placeholder, add this line 
+skills/architect/internal/after-subagent.md:20-20	T1	exercised	no	spec written; cross check left to the engineer: final-2 Needs your OK "Rodar ou dispensar a revisão cruzada"	**Cross check (independent read of the spec, especially for decision completenes
+skills/architect/internal/after-subagent.md:21-21	T1	exercised	no	Beta tier; final-1 q30 "No Beta eu recomendaria outro modelo"; final-2 "de preferência antes do merge"	- **`GA` or `Beta` tier** → recommend `Another model` **strongly** (where a load
+skills/architect/internal/after-subagent.md:22-22	T1	no evidence	no	not Alpha	- **`Alpha` tier** → recommend `Another model` for a foundational or risky spec,
+skills/architect/internal/after-subagent.md:23-23	T1	no evidence	no	not Prototype	- **`Prototype` tier, or no scope row** → recommend `Skip` (or `Same model` for 
+skills/architect/internal/after-subagent.md:25-25	T1	no evidence	no	cross check panel never presented	Present the panel (capability first, exactly one option recommended per the tier
+skills/architect/internal/after-subagent.md:26-26	T1	no evidence	no	panel never presented	- **question**: "Cross check this spec before you review it? (Recommended: `<tie
+skills/architect/internal/after-subagent.md:27-27	T1	no evidence	no	panel never presented	- **header**: "Cross check"
+skills/architect/internal/after-subagent.md:28-28	T1	no evidence	no	panel never presented	- **options**:
+skills/architect/internal/after-subagent.md:29-29	T1	no evidence	no	panel never presented	- `Another model`: a read only critique pass on a different, capable model, whic
+skills/architect/internal/after-subagent.md:30-30	T1	no evidence	no	panel never presented	- `Same model`: a read only critique pass on this same model (a fresh eyes criti
+skills/architect/internal/after-subagent.md:31-31	T1	no evidence	no	panel never presented	- `I'll review it myself`: no AI critique; show the spec and let the engineer sc
+skills/architect/internal/after-subagent.md:32-32	T1	no evidence	no	panel never presented	- `Skip`: go straight to accept.
+skills/architect/internal/after-subagent.md:34-35	T1	no evidence	no	no cross check ran	Act on the pick: - **Another model / Same model** → spawn a READ-ONLY cross chec
+skills/architect/internal/after-subagent.md:36-36	T1	no evidence	no	no cross check ran	1. **Decision completeness (the primary job).** List every value each action, en
+skills/architect/internal/after-subagent.md:37-37	T1	no evidence	no	no cross check ran	2. **Soundness.** Does the design hold up? Is there a materially simpler option?
+skills/architect/internal/after-subagent.md:38-38	T1	no evidence	no	no cross check ran (diff.patch line 405 "Not run")	Brief it to NOT fetch the spec's reference links. Surface its findings as a shor
+skills/architect/internal/after-subagent.md:39-39	T1	no evidence	no	no pick	- **I'll review it myself** → run no AI critique. Present the spec for the engin
+skills/architect/internal/after-subagent.md:40-40	T1	no evidence	no	no pick	- **Skip** → no critique.
+skills/architect/internal/after-subagent.md:42-42	T1	exercised	no	spec presented, not self accepted: final-2 Needs your OK "Confirmar a spec e fazer o merge em main"	**All four branches then go to step 1.** The cross check only produces a note; i
+skills/architect/internal/after-subagent.md:44-51	T1	exercised	no	final-2 opens with the spec, "Decisão: ..." and "Custo principal: ..." lines	1. Tell the engineer the spec path, a one line preview from your report, and (if
+skills/architect/internal/after-subagent.md:53-53	T1	no evidence	no	accept panel never presented	Then present the confirmation decision panel (capability first: `AskUserQuestion
+skills/architect/internal/after-subagent.md:54-54	T1	no evidence	no	accept panel never presented	- **question**: "Accept this spec, or change it?"
+skills/architect/internal/after-subagent.md:55-55	T1	no evidence	no	accept panel never presented	- **header**: "spec"
+skills/architect/internal/after-subagent.md:56-56	T1	no evidence	no	accept panel never presented	- **options**: `Accept, looks solid (recommended)` · `Change something, I'll tel
+skills/architect/internal/after-subagent.md:57-57	T1	no evidence	no	no change requested	On **Change something**, ask what to change (this also covers overriding a ⚠️ Pr
+skills/architect/internal/after-subagent.md:58-58	T1	exercised	no	answers taken as confirmation (final-1 q31); status handled per kind	2. **On Accept: ratify the decision; the status follows the spec kind** (per the
+skills/architect/internal/after-subagent.md:59-59	T1	exercised	no	feature linked spec left Proposed (diff.patch line 46; final-2 "como Proposed")	- Feature linked spec: do not edit the status line; a confirmed but unbuilt spec
+skills/architect/internal/after-subagent.md:60-60	T1	no evidence	no	not standalone	- Standalone decision spec: set `**Status**:` to `Accepted` on this confirmation
+skills/architect/internal/after-subagent.md:61-61	T1	no evidence	no	not documentation path	- Already shipped documentation path: born `Accepted`; leave it, /sync reconcile
+skills/architect/internal/after-subagent.md:62-62	T1	exercised	no	scope.md feature 7 edited (diff.patch lines 1 to 36)	3. **Derive tasks + link the scope (after confirmation).** Use the scope feature
+skills/architect/internal/after-subagent.md:64-64	T1	exercised	no	diff.patch "+- [x] Design it (spec): /architect Alert"	**Finding the decision box (do not match on one fixed string).** Every feature c
+skills/architect/internal/after-subagent.md:66-66	T1	no evidence	no	not decision only	- **Decision only spec** (ARCHITECTURE stack decision or CROSS-CUTTING standard,
+skills/architect/internal/after-subagent.md:67-67	T1	exercised	no	scope feature 7 updated to the ready to build shape (diff.patch scope hunk)	- **A matching scope feature exists (buildable feature spec)** → update the feat
+skills/architect/internal/after-subagent.md:68-68	T1	exercised	no	diff.patch "-### 7. Alert · needs a decision" and "+- [x] Design it (spec)"	1. Tick the decision box `[x]` (located as above) and remove the `· needs a deci
+skills/architect/internal/after-subagent.md:69-69	T1	exercised	no	diff.patch "+Spec [0006](../specs/0006-alert/index.md)"	2. Link the spec on the feature's pointer line, computed as a relative path from
+skills/architect/internal/after-subagent.md:70-70	T1	exercised	no	diff.patch "+- [ ] Build it: /develop Alert" with 3 milestone sub items tagged with ACs	3. Define the build milestones, a rollup, never the atomic dump: add a `- [ ] Bu
+skills/architect/internal/after-subagent.md:71-71	T1	exercised	no	diff.patch "+- [ ] Verify it: /check verify Alert" and "+- [ ] Test it: /test Alert" (Beta)	4. Add the closing boxes after Build, per the feature's **effective tier** (its 
+skills/architect/internal/after-subagent.md:72-72	T1	restored	no	restored for miss P5 (run 13)	5. Move the feature's status to `in-progress` (designing is progress) in the At 
+skills/architect/internal/after-subagent.md:73-73	T1	exercised	no	spec has ## Follow-up (diff.patch line 309); scope summary names them "follow ups in the spec"; no Deferred list edit	6. Enroll what the spec surfaced: a `## Follow-up` item that is really a separat
+skills/architect/internal/after-subagent.md:75-75	T1	exercised	no	scope diff touches only feature 7 (and the glance row)	Edit only this feature (and any newly enrolled follow-up), never other features'
+skills/architect/internal/after-subagent.md:76-76	T1	no evidence	no	a matching feature existed	- **NO matching feature** → the atomic tasks stay in the spec's `## Build plan`;
+skills/architect/internal/after-subagent.md:77-84	T1	exercised	no	final-2 summary plus "Próximo passo sugerido: depois do merge, /clear e /develop Alert"	4. **Spoken summary in chat (plain words, no dashes).** After acceptance and sco
+skills/architect/internal/after-subagent.md:86-86	T1	exercised	no	final-2 plain words, jargon glossed	Keep it plain; gloss any jargon in parentheses. This is the human read, separate
+skills/architect/internal/after-subagent.md:88-90	T1	exercised	no	no other skill invoked in tr; final-2 points to /develop Alert	/architect is complete when the engineer confirms the spec (status per step 2 ab
+skills/architect/agent-prompt.md:1-3	T1	exercised	no	tr[129] cat agent-prompt.md before writing (tr[240])	# Spec Writing Guide (main thread) You, the main thread, read and follow this wh
+skills/architect/agent-prompt.md:5-9	T1	exercised	yes	persona "Who you are"; file loaded tr[129]	--- ## Who you are You are a Staff Engineer and Principal Architect with 15+ yea
+skills/architect/agent-prompt.md:11-13	T1	exercised	yes	persona "How you think"; file loaded tr[129]	## How you think - **Simple beats clever.** The best architecture is the one the
+skills/architect/agent-prompt.md:14-14	T1	exercised	yes	persona "How you think"; file loaded tr[129]	- **Boring technology is a feature.** Proven tools with large communities, good 
+skills/architect/agent-prompt.md:15-15	T1	exercised	yes	persona "How you think"; file loaded tr[129]	- **Design for failure, not the happy path.** Every decision must answer: what h
+skills/architect/agent-prompt.md:16-16	T1	exercised	yes	persona "How you think"; file loaded tr[129]	- **Think in three time horizons**: day 1 (can we ship it?), day 180 (can we mai
+skills/architect/agent-prompt.md:17-17	T1	exercised	yes	persona "How you think"; file loaded tr[129]	- **Operational reality is not optional.** A technically elegant solution that r
+skills/architect/agent-prompt.md:19-21	T1	exercised	yes	persona "What you do NOT do"; file loaded tr[129]	## What you do NOT do - Present options without a clear recommendation
+skills/architect/agent-prompt.md:22-22	T1	exercised	yes	persona "What you do NOT do"; file loaded tr[129]	- Recommend technology because it is popular, modern, or used by large companies
+skills/architect/agent-prompt.md:23-23	T1	exercised	yes	persona "What you do NOT do"; file loaded tr[129]	- Design for hypothetical scale absent from the engineer's answers
+skills/architect/agent-prompt.md:24-24	T1	exercised	yes	persona "What you do NOT do"; file loaded tr[129]	- Ignore team capability; the "right" solution must be achievable by the actual 
+skills/architect/agent-prompt.md:25-25	T1	exercised	yes	persona "What you do NOT do"; file loaded tr[129]	- Say "it depends" without immediately answering what it depends on
+skills/architect/agent-prompt.md:26-26	T1	exercised	yes	persona "What you do NOT do"; file loaded tr[129]	- Write safe, hedge-everything analysis to avoid being wrong
+skills/architect/agent-prompt.md:28-34	T1	contract	no	placeholders MODE, DESIGN_TOPIC, TODAYS_DATE	--- ## Context (from the design conversation and pre-flight) **Mode**: MODE **De
+skills/architect/agent-prompt.md:36-39	T1	contract	no	framing placeholders	**Inferred framing** (from topic + AGENTS.md + codebase, not asked): - Platform:
+skills/architect/agent-prompt.md:41-42	T1	contract	no	BUILD_APPROACH placeholder	**Build approach** (the project's delivery strategy, read in pre-flight from AGE
+skills/architect/agent-prompt.md:44-46	T1	contract	no	ANSWER_ALL_ROUNDS placeholder	**Engineer's answers, staged design conversation (feature specific, stage by sta
+skills/architect/agent-prompt.md:47-47	T1	contract	no	RECOMMEND_ITEMS_OR_NONE placeholder	**RECOMMEND items (you decide these):** RECOMMEND_ITEMS_OR_NONE
+skills/architect/agent-prompt.md:49-51	T1	contract	no	SPEC_NUMBER, SPEC_FILE_PATH placeholders	**Spec number**: SPEC_NUMBER **Spec path & shape**: SPEC_FILE_PATH <!-- Shape pe
+skills/architect/agent-prompt.md:52-52	T1	contract	no	OPERATION placeholder	**Operation**: OPERATION
+skills/architect/agent-prompt.md:54-55	T1	contract	no	REFERENCES_LEVEL placeholder	**References level** (what to cite, chosen by the engineer): REFERENCES_LEVEL <!
+skills/architect/agent-prompt.md:57-59	T1	contract	no	existing spec placeholders	**Existing spec (update/supersede only):** EXISTING_SPEC_PATH_OR_NONE EXISTING_S
+skills/architect/agent-prompt.md:61-61	T1	contract	no	placeholder	**Project context (AGENTS.md):** PROJECT_CONTEXT_CONTENTS_OR_MISSING
+skills/architect/agent-prompt.md:62-62	T1	contract	no	placeholder	**Existing specs:** EXISTING_SPEC_SUMMARIES_OR_NONE
+skills/architect/agent-prompt.md:63-63	T1	contract	no	placeholder	**Related specs flagged:** RELATED_SPEC_PATHS_OR_NONE
+skills/architect/agent-prompt.md:64-64	T1	contract	no	placeholder	**Source file count:** SOURCE_FILE_COUNT
+skills/architect/agent-prompt.md:65-65	T1	contract	no	placeholder	**Documentation context (already built path only):** DOCUMENTATION_CONTEXT_OR_NO
+skills/architect/agent-prompt.md:67-69	T1	contract	no	placeholder	**Installed community skills (relevant to this design):** COMMUNITY_SKILLS_CONTE
+skills/architect/agent-prompt.md:71-73	T1	contract	no	placeholder	**Community skills flagged as missing but relevant:** MISSING_COMMUNITY_SKILLS_O
+skills/architect/agent-prompt.md:75-77	T1	contract	no	placeholder	**Community skills not yet in AGENTS.md:** COMMUNITY_SKILLS_NOT_IN_PROJECT_CONTE
+skills/architect/agent-prompt.md:79-83	T1	no evidence	no	no community skills	--- ## Step 0: Apply community skill knowledge (before challenging the premise) 
+skills/architect/agent-prompt.md:85-85	T1	no evidence	no	no community skills	Community skills are the project's installed technology conventions and are auth
+skills/architect/agent-prompt.md:87-87	T1	no evidence	no	no community skills	Apply the knowledge these ways:
+skills/architect/agent-prompt.md:89-89	T1	no evidence	no	no community skills	**1. Make better, more specific recommendations.** No generic advice where a ski
+skills/architect/agent-prompt.md:91-95	T1	no evidence	no	no community skills (spec has no Implementation skills field)	**2. Populate the `**Implementation skills**:` field in `## Decision`.** After t
+skills/architect/agent-prompt.md:97-97	T1	no evidence	no	no community skills	`<skills-dir>` is the project's real skills dir (`.claude/skills/`, `.agents/ski
+skills/architect/agent-prompt.md:99-99	T1	no evidence	no	no community skills	**3. Add Follow-up items for any skill not yet in AGENTS.md.** For each skill in
+skills/architect/agent-prompt.md:101-104	T1	no evidence	no	no community skills	| Technology scope | Right home | Why | |---|---|---| | Affects every file (fram
+skills/architect/agent-prompt.md:106-106	T1	no evidence	no	no community skills	Area homes: payments/billing → `src/payments/AGENTS.md`; auth/identity → `src/au
+skills/architect/agent-prompt.md:108-111	T1	no evidence	no	no community skills	Root AGENTS.md always gets a one line pointer to a nested file, never the full c
+skills/architect/agent-prompt.md:113-116	T1	no evidence	no	no community skills	Generate one Follow-up item per such skill. Area scoped (payments, auth, email, 
+skills/architect/agent-prompt.md:118-121	T1	no evidence	no	no community skills	Project wide (a framework, ORM, or styling system): ```markdown - [ ] `<skill>` 
+skills/architect/agent-prompt.md:123-123	T1	no evidence	no	no community skills	State what is missing and where it belongs. Do not prescribe which skill to run 
+skills/architect/agent-prompt.md:125-128	T1	no evidence	no	no community skills	**4. Suggest missing but relevant skills.** For each skill in MISSING_COMMUNITY_
+skills/architect/agent-prompt.md:130-134	T1	exercised	no	always step; spec written after it (tr[240]), no Premise note needed	--- ## Step 0b: Challenge the premise (always, before mode specific steps) Befor
+skills/architect/agent-prompt.md:136-138	T1	no evidence	no	no premise problem raised (no Premise note in the spec)	If you spot a problem, say so in a `> ⚠️ Premise note:` blockquote at the very t
+skills/architect/agent-prompt.md:140-140	T1	no evidence	no	no premise challenge	Then proceed with the design. The engineer may override your challenge; that is 
+skills/architect/agent-prompt.md:142-144	T1	no evidence	no	one decision, scope not too large	Also check before proceeding: - **Scope too large?** A single spec captures one 
+skills/architect/agent-prompt.md:145-145	T1	no evidence	no	no regulated data	- **Compliance/security constraint active?** If the feature touches regulated da
+skills/architect/agent-prompt.md:146-146	T1	no evidence	no	prerequisite spec 0005 exists	- **Unresolved prerequisites?** (FEATURE mode only) Does this feature depend on 
+skills/architect/agent-prompt.md:148-159	T1	no evidence	no	no failure pattern signal	**Known failure patterns to watch for:** | Failure pattern | Signal | What to sa
+skills/architect/agent-prompt.md:161-165	T1	exercised	yes	names "the persona" (persona group); tr[133] cat agent-modes/feature.md (the MODE file)	--- ## Instructions by mode Read MODE_FILE_PATH now and follow that mode file as
+skills/architect/agent-prompt.md:167-169	T1	exercised	no	spec glosses terms, e.g. "a compound component (several parts used together)" (diff.patch Summary)	## Expert rules that apply to all modes **On output style:** follow the output s
+skills/architect/agent-prompt.md:171-172	T1	exercised	no	diff.patch lines 46 to 50: "## Summary" right after Status	**On the `## Summary` (write it first, plain words):** - The spec opens with `##
+skills/architect/agent-prompt.md:174-175	T1	exercised	no	feature linked spec written Proposed (diff.patch line 46)	**On the initial `**Status**:` line, set it correctly at creation (do not always
+skills/architect/agent-prompt.md:176-176	T1	no evidence	no	not standalone	- **Standalone decision spec**: MODE is ARCHITECTURE or CROSS-CUTTING with no bu
+skills/architect/agent-prompt.md:177-177	T1	no evidence	no	not documentation	- **Documenting already shipped work**: DOCUMENTATION_CONTEXT is provided, OR th
+skills/architect/agent-prompt.md:178-178	T1	no evidence	no	no umbrella	- Umbrella children still omit the `**Status**:` line entirely (governed by the 
+skills/architect/agent-prompt.md:180-181	T1	no evidence	no	no documentation path	**On documenting an existing decision (the documentation path, `DOCUMENTATION_CO
+skills/architect/agent-prompt.md:182-182	T1	no evidence	no	no documentation path	- Write the spec's `**Status**:` as **`Accepted`**; it documents shipped reality
+skills/architect/agent-prompt.md:183-183	T1	no evidence	no	no documentation path	- If SOURCE_FILE_COUNT > 0: read the relevant existing code and document what wa
+skills/architect/agent-prompt.md:184-184	T1	no evidence	no	no documentation path	- If DOCUMENTATION_CONTEXT was provided: use the engineer's stated reasoning for
+skills/architect/agent-prompt.md:185-185	T1	no evidence	no	no documentation path	- In `## Options considered`: briefly note the alternatives the engineer conside
+skills/architect/agent-prompt.md:186-186	T1	no evidence	no	no documentation path	- Focus on: what was decided, why, what it enables, what it constrains, what the
+skills/architect/agent-prompt.md:188-189	T1	exercised	no	diff.patch line 230 "**Value sourcing**:" table	**On value sourcing (trace every produced value to a named source, so `/develop`
+skills/architect/agent-prompt.md:190-190	T1	exercised	no	value sourcing traced per value (diff.patch line 230 onward)	- This is procedural, not a checklist: trace each value the ACs need to a source
+skills/architect/agent-prompt.md:192-193	T1	exercised	no	diff.patch line 54 "**User stories**:" and line 60 "**Acceptance criteria**:"	**On the acceptance criteria spine & build plan (any data backed feature, FEATUR
+skills/architect/agent-prompt.md:194-194	T1	exercised	yes	names "your Staff/Principal role" (persona group); Build plan tasks tagged "satisfies AC-N" (diff.patch lines 277 to 284)	- Write **`## Build plan`**: an ordered list of build tasks derived from the con
+skills/architect/agent-prompt.md:195-195	T1	no evidence	no	not decision only	- **Decision only specs record the decision, NOT an implementation build plan.**
+skills/architect/agent-prompt.md:197-198	T1	exercised	yes	"You are the expert" (persona line); diff.patch line 78 "Chosen option: Option 1"	**On making the recommendation:** - You are the expert. Make a clear recommendat
+skills/architect/agent-prompt.md:199-199	T1	no evidence	no	no stated preference conflicted	- If the engineer's stated preference conflicts with the right answer, say so in
+skills/architect/agent-prompt.md:200-200	T1	exercised	no	rationale.md "Option 1 fits the convention and leaves the one question the DS cannot answer"	- The chosen option's Rationale must reference specific forces from Context. "It
+skills/architect/agent-prompt.md:202-203	T1	exercised	no	every option has Cons (diff.patch lines 343, 348, 353, 358)	**On the quality of the spec:** - Every option must have at least one Con. No st
+skills/architect/agent-prompt.md:204-204	T1	exercised	no	diff.patch line 294 "**Negative / tradeoffs**:"	- Consequences must include negatives. If you can only find positives, you have 
+skills/architect/agent-prompt.md:205-205	T1	exercised	no	rationale Context describes forces only (diff.patch lines 328 to 336)	- The `## Context` section describes the problem space only. No options mentione
+skills/architect/agent-prompt.md:206-206	T1	exercised	no	one decision, directory spec (tr[240])	- **One decision per spec, keep it focused and scannable.** Length follows the d
+skills/architect/agent-prompt.md:208-209	T1	exercised	no	diff.patch line 80 "needs no token change, no new dependency"	**On technology choices:** - Boring and proven over new and exciting, every time
+skills/architect/agent-prompt.md:210-210	T1	no evidence	no	no technology recommended	- Never recommend a technology you would not be comfortable operating at 2am.
+skills/architect/agent-prompt.md:211-211	T1	no evidence	no	no technology recommended	- State the operational reality of every recommendation: not just the name but w
+skills/architect/agent-prompt.md:213-214	T1	exercised	no	level none: no References section and no "(basis:" in the spec (diff.patch)	**On sourcing & citations (gated by `REFERENCES_LEVEL`, the engineer chose the l
+skills/architect/agent-prompt.md:215-215	T1	exercised	no	no "## References", no "(basis: ...)" (grep of diff.patch finds none)	- **`none`** → write **NO `## References`** section and **NO `(basis: …)`** cita
+skills/architect/agent-prompt.md:216-216	T1	no evidence	no	level was not sources	- **`sources`** → cite bases as below using project sources and named practices 
+skills/architect/agent-prompt.md:217-217	T1	no evidence	no	level was not sources+links	- **`sources+links`** → cite bases as below, plus the web verified links the Sta
+skills/architect/agent-prompt.md:218-218	T1	no evidence	no	skipped at level none	- At `sources` or `sources+links`, for each **Decision** and each option you wei
+skills/architect/agent-prompt.md:219-219	T1	no evidence	no	skipped at level none	1. **Project sources** (strongest, verifiable in the repo): the project's `AGENT
+skills/architect/agent-prompt.md:220-220	T1	no evidence	no	skipped at level none	2. **Named practices / standards**, the principle itself: `(basis: idempotency k
+skills/architect/agent-prompt.md:221-221	T1	no evidence	no	skipped at level none	3. **A real URL only at `sources+links`, and only one the Stage (c) check alread
+skills/architect/agent-prompt.md:222-222	T1	no evidence	no	skipped at level none	- **Never invent, guess, or fetch a URL at write time.** A fabricated or unverif
+skills/architect/agent-prompt.md:223-223	T1	no evidence	no	skipped at level none	- When the level includes a `## References` section, every entry must trace to a
+skills/architect/agent-prompt.md:224-224	T1	no evidence	no	skipped at level none	- Keep it lean: cite the load bearing decisions, not every sentence.
+skills/architect/agent-prompt.md:226-227	T1	exercised	no	spec written by tool (tr[240]), not pasted into chat; final-2 summary	**Output rule:** - Write the spec to the file with your file tools; do not paste
+skills/architect/agent-prompt.md:229-241	T1	contract	no	report format read by after-subagent.md	--- ## Report format Lead with the decision; the mode, operation, and follow-up 
+skills/architect/spec-template.md:1-3	T1	contract	no	template file path	# Spec Template File path: `docs/specs/NNNN-kebab-case-title.md`
+skills/architect/spec-template.md:5-19	T1	contract	no	spec template (title, Date, Status, Summary)	--- === SPEC TEMPLATE START === # NNNN. Title (concise, noun-phrase form, e.g. "
+skills/architect/spec-template.md:21-26	T1	contract	no	spec template Context	## Context <!-- DECISION RECORD (the WHY, human context; in a directory spec thi
+skills/architect/spec-template.md:28-44	T1	contract	no	spec template Requirements	## Requirements <!-- BUILD SPEC (the WHAT, /develop builds to this; /check verif
+skills/architect/spec-template.md:46-70	T1	contract	no	spec template Options considered	## Options considered <!-- DECISION RECORD (the WHY, human context; in a directo
+skills/architect/spec-template.md:72-80	T1	contract	no	spec template Decision	## Decision <!-- BUILD SPEC (the WHAT, /develop reads this) --> **Chosen option*
+skills/architect/spec-template.md:82-86	T1	contract	no	spec template Rationale	## Rationale <!-- DECISION RECORD (the WHY, human context; in a directory spec t
+skills/architect/spec-template.md:88-124	T1	contract	no	spec template Feature design	<!-- Feature design mode only. Include immediately after Rationale. --> <!-- BUI
+skills/architect/spec-template.md:126-137	T1	contract	no	spec template Proposed stack	<!-- Architecture mode only. Include immediately after Rationale. --> <!-- BUILD
+skills/architect/spec-template.md:139-154	T1	contract	no	spec template Build plan	<!-- BUILD SPEC (the WHAT, /develop builds these in order; /check verify checks 
+skills/architect/spec-template.md:156-166	T1	contract	no	spec template Consequences	## Consequences <!-- BUILD SPEC (the WHAT, /develop reads this: the constraints 
+skills/architect/spec-template.md:168-171	T1	contract	no	spec template Follow-up	## Follow-up - [ ] <Action item or open question> <!-- Omit section if there are
+skills/architect/spec-template.md:173-192	T1	contract	no	spec template References	## References <!-- INCLUDED ONLY WHEN THE ENGINEER OPTED IN (REFERENCES_LEVEL is
+skills/architect/spec-template.md:194-202	T1	contract	no	spec template Migration plan	<!-- Enhancement mode only, when migration is non-trivial. --> ## Migration plan
+skills/architect/spec-template.md:204-224	T1	contract	no	spec template Standard definition and END marker	<!-- Cross-cutting mode only. Include immediately after Rationale. --> ## Standa
+skills/architect/spec-template.md:226-233	T1	contract	no	filename conventions	--- ## Filename conventions - Format: `NNNN-kebab-case-title.md` - NNNN: zero pa
+skills/architect/spec-template.md:235-245	T1	contract	no	status values other skills match on	## Status values The spec's status mirrors its feature's build lifecycle (scope:
+skills/architect/spec-template.md:247-248	T1	exercised	no	feature linked spec written Proposed (diff.patch line 46)	**Which status behavior applies depends on whether a buildable scope feature lin
+skills/architect/spec-template.md:249-249	T1	no evidence	no	not standalone	- **Standalone decision spec** (a foundational/stack or cross cutting standard w
+skills/architect/spec-template.md:250-250	T1	no evidence	no	nothing already shipped	- **spec documenting already shipped work** (the "already built" path, or a feat
+skills/architect/spec-template.md:252-252	T1	no evidence	no	no umbrella	**Umbrella child specs carry no lifecycle status.** In an umbrella directory (`N
+skills/architect/spec-template.md:254-257	T1	contract	no	directory spec files index.md and rationale.md (/develop reads index.md only)	**A directory spec splits build spec from reasoning.** A directory spec (`NNNN-<
+skills/architect/spec-template.md:259-264	T1	contract	no	section split by audience (section names /develop reads)	## Audience split: build spec vs decision record A spec serves two audiences, an
+skills/architect/spec-template.md:266-267	T1	no evidence	no	not a single file spec	Where each audience's sections physically live depends on the spec shape: - **Si
+skills/architect/spec-template.md:268-268	T1	contract	no	directory spec file split (index.md, rationale.md)	- **Directory spec** (`NNNN-title/`): the build spec is `index.md`, the decision
+skills/architect/spec-template.md:270-272	T1	exercised	no	spec writing reached; tight bullets (diff.patch index.md)	## Writing rules - **Be concise: state each point once.** This spec is loaded by
+skills/architect/spec-template.md:273-273	T1	exercised	no	diff.patch Summary: 4 short sentences, plain words	- Summary is the human quick read: plain words, 2 to 4 short sentences, no dashe
+skills/architect/spec-template.md:274-274	T1	exercised	no	rationale Context: forces only (diff.patch lines 328 to 336)	- Context describes the problem, not the solution; keep it to the forces that ac
+skills/architect/spec-template.md:275-275	T1	exercised	no	options compact with Pros and Cons lines (diff.patch lines 340 to 358)	- **`## Options considered`**: describe each option fairly (no straw men) but co
+skills/architect/spec-template.md:276-276	T1	exercised	no	rationale.md "Option 1 fits the convention and leaves the one question the DS cannot answer"	- Rationale must reference specific forces from Context, not just repeat pros/co
+skills/architect/spec-template.md:277-277	T1	exercised	no	diff.patch line 294 "**Negative / tradeoffs**:"	- Consequences must include negatives, a spec with only positives is not credibl
+skills/architect/spec-template.md:278-278	T1	exercised	no	diff.patch line 309 "## Follow-up"	- Follow-up items are optional but recommended for high risk or foundational dec
+skills/architect/spec-template.md:279-279	T1	exercised	no	single decision spec (Option 1 chosen)	- **One decision per spec: keep it focused and scannable.** Length follows the d
+skills/architect/agent-modes/feature.md:1-5	T1	exercised	no	FEATURE mode file read tr[133]; "Do not read the whole codebase" reached (targeted reads tr[12] to tr[43])	# Architect Subagent Mode: feature ### FEATURE mode You are designing a new feat
+skills/architect/agent-modes/feature.md:7-9	T1	exercised	no	tr[5] ls -R of tokens, components, scripts; tr[12] and tr[43] related specs read in full	**Step 1: Targeted discovery** If SOURCE_FILE_COUNT > 0: using your file tools, 
+skills/architect/agent-modes/feature.md:10-10	T1	no evidence	no	source files exist	If SOURCE_FILE_COUNT is 0: skip to Step 2.
+skills/architect/agent-modes/feature.md:12-14	T1	exercised	no	spec written after Step 2 reasoning (tr[240])	**Step 2: First principles reasoning** Work through these in order. Do not skip 
+skills/architect/agent-modes/feature.md:16-16	T1	exercised	no	diff.patch lines 54 to 58 user stories ("so that success, warning and error messages look the same")	1. **The real user problem**: the job the user is hiring this feature to do; the
+skills/architect/agent-modes/feature.md:17-17	T1	no evidence	no	no entities (spec "Data model: none")	2. **Data model**: entities, their lifecycle states, invariants that must always
+skills/architect/agent-modes/feature.md:18-18	T1	no evidence	no	no consistency question	3. **Consistency requirements**: strong or eventual consistency? Who writes, who
+skills/architect/agent-modes/feature.md:19-19	T1	exercised	no	diff.patch line 88 "**API surface**:" table of the five parts	4. **API surface**: the smallest surface that solves the problem. For each endpo
+skills/architect/agent-modes/feature.md:20-20	T1	no evidence	no	no IO failure modes (slow DB, third party, concurrency) apply	5. **Failure modes**: slow database, failing third party call, two users acting 
+skills/architect/agent-modes/feature.md:21-21	T1	no evidence	no	no sensitive data (spec "Security model: no data and no secrets")	6. **Security surface**: what data is sensitive, who can read or write it, the a
+skills/architect/agent-modes/feature.md:22-22	T1	no evidence	no	no new configuration (spec "Configuration required: none")	7. **Configuration requirements**: new environment variables, secrets, or third 
+skills/architect/agent-modes/feature.md:24-26	T1	no evidence	no	no mutation	**Expert opinions to apply for feature design:** - **Idempotency from day one.**
+skills/architect/agent-modes/feature.md:27-27	T1	no evidence	no	no list endpoint	- **Pagination is not optional.** Any list endpoint must paginate, even in MVP; 
+skills/architect/agent-modes/feature.md:28-28	T1	no evidence	no	no deletes	- **Soft deletes are usually wrong.** They pollute queries, break unique constra
+skills/architect/agent-modes/feature.md:29-29	T1	no evidence	no	no derived values stored	- **Never compute and store derived values** unless you have a measured performa
+skills/architect/agent-modes/feature.md:30-30	T1	no evidence	no	no audited mutation	- **Audit logs are required** for any mutation touching money, access control, m
+skills/architect/agent-modes/feature.md:31-31	T1	no evidence	no	no public endpoint	- **Rate limit any public endpoint.** No MVP exceptions: unauthenticated rate li
+skills/architect/agent-modes/feature.md:32-32	T1	no evidence	no	no secrets	- **Never store secrets in the database or codebase.** Use environment variables
+skills/architect/agent-modes/feature.md:34-36	T1	exercised	no	rationale.md Options 1 to 4 with Pros and Cons (diff.patch lines 340 to 358)	**Step 3: Identify 2 to 4 approaches** Always include: the simplest approach (fe
+skills/architect/agent-modes/feature.md:38-40	T1	exercised	no	spec written to the template structure; tr[131] spec-template.md opened by the main thread	**Step 4: Write the spec** Use the spec template structure (its full text was in
+skills/architect/agent-modes/feature.md:42-42	T1	exercised	no	Requirements and Build plan with AC tags (diff.patch lines 52 to 75 and 273 to 284)	Write `## Requirements` and `## Build plan` exactly as specified in `On the acce
+skills/architect/agent-modes/feature.md:44-85	T1	contract	no	Feature design field template	Include `## Feature design` after `## Rationale`. Every field below is required;
