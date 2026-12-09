@@ -129,7 +129,7 @@ function judge(facts: PrFacts): Verdict {
   }
 
   const labels = [`lane:${lane}`];
-  if (fn !== undefined) labels.push(`fn:${fn}`);
+  if (fn !== undefined) labels.push(`zd:${fn}`);
   return { lane, cleared, reasons, labels, perFile };
 }
 
