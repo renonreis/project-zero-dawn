@@ -17,6 +17,7 @@ const pull = {
 
 function routes(files: unknown[], extra: Record<string, unknown> = {}): Record<string, unknown> {
   return {
+    [`GET /repos/${REPO}/commits/${HEAD}/pulls`]: [pull],
     [`GET /repos/${REPO}/pulls/7`]: { ...pull, changed_files: files.length },
     [`GET /repos/${REPO}/pulls/7/files`]: files,
     [`GET /repos/${REPO}/pulls/7/reviews`]: [],
@@ -32,7 +33,7 @@ function body<T>(call: Call | undefined): T {
   return call.body as T;
 }
 
-const prEvent = { pull_request: { number: 7, head: { sha: HEAD } } };
+const prEvent = { workflow_run: { head_sha: HEAD } };
 const find = (calls: Call[], method: string, path?: string) =>
   calls.filter((c) => c.method === method && (path === undefined || c.path === path));
 
@@ -41,7 +42,7 @@ test("run: a green PR gets a success check and auto-merge", async () => {
   const code = await run({
     client,
     repo: REPO,
-    eventName: "pull_request_target",
+    eventName: "workflow_run",
     payload: prEvent,
     policy: realPolicy,
     codeOwnersText: "* @renonreis",
@@ -63,7 +64,7 @@ test("run: a red PR gets a failure check, auto-merge off, stale lane label remov
   const code = await run({
     client,
     repo: REPO,
-    eventName: "pull_request_target",
+    eventName: "workflow_run",
     payload: prEvent,
     policy: realPolicy,
     codeOwnersText: "* @renonreis",
@@ -90,7 +91,7 @@ test("run: an existing sobeck check run is updated, not duplicated", async () =>
   await run({
     client,
     repo: REPO,
-    eventName: "pull_request_target",
+    eventName: "workflow_run",
     payload: prEvent,
     policy: realPolicy,
     codeOwnersText: undefined,
@@ -110,7 +111,7 @@ test("run: a failure to enable auto-merge does not change the check", async () =
   const code = await run({
     client,
     repo: REPO,
-    eventName: "pull_request_target",
+    eventName: "workflow_run",
     payload: prEvent,
     policy: realPolicy,
     codeOwnersText: undefined,
@@ -162,7 +163,7 @@ test("run: an API error marks the check as failed and exits 1", async () => {
   const code = await run({
     client,
     repo: REPO,
-    eventName: "pull_request_target",
+    eventName: "workflow_run",
     payload: prEvent,
     policy: realPolicy,
     codeOwnersText: undefined,
@@ -170,6 +171,20 @@ test("run: an API error marks the check as failed and exits 1", async () => {
   assert.equal(code, 1);
   const [check] = find(calls, "POST", `/repos/${REPO}/check-runs`);
   assert.equal(body<{ conclusion: string }>(check).conclusion, "failure");
+});
+
+test("run: pull_request_target is not a gate trigger any more", async () => {
+  const { client, calls } = fakeClient({});
+  const code = await run({
+    client,
+    repo: REPO,
+    eventName: "pull_request_target",
+    payload: { pull_request: { number: 7, head: { sha: HEAD } } },
+    policy: realPolicy,
+    codeOwnersText: undefined,
+  });
+  assert.equal(code, 1);
+  assert.equal(calls.length, 0);
 });
 
 test("run: an unknown event exits 1", async () => {

@@ -36,15 +36,25 @@ test("workflows: no checkout of the PR head", () => {
   }
 });
 
-test("workflows: the gate runs from the default branch, only for PRs into it, with no install", () => {
+test("workflows: the gate runs only on workflow_run, from the default branch, with no install", () => {
   const sobeck = workflows.find((w) => w.name === "sobeck.yml");
   assert.ok(sobeck);
+  assert.doesNotMatch(sobeck.text, /^\s*pull_request(_target)?:/m);
+  assert.match(sobeck.text, /workflow_run:\s*\n\s*workflows: \[checks, sobeck-review\]/);
   assert.match(sobeck.text, /ref:\s*\$\{\{\s*github\.event\.repository\.default_branch\s*\}\}/);
-  assert.match(
-    sobeck.text,
-    /github\.event\.pull_request\.base\.ref == github\.event\.repository\.default_branch/,
-  );
   assert.doesNotMatch(sobeck.text, /\b(npm|pnpm|yarn) (ci|install|i|add)\b/);
+});
+
+test("workflows: no workflow uses pull_request_target", () => {
+  for (const { name, text } of workflows) {
+    assert.doesNotMatch(text, /^\s*pull_request_target:/m, name);
+  }
+});
+
+test("workflows: checks re-runs on every PR change the gate must see", () => {
+  const checks = workflows.find((w) => w.name === "checks.yml");
+  assert.ok(checks);
+  assert.match(checks.text, /types: \[opened, synchronize, reopened, ready_for_review, edited\]/);
 });
 
 test("workflows: the review relay has no permissions", () => {

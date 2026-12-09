@@ -131,21 +131,14 @@ async function judgePull(input: RunInput, pullNumber: number, setHead: (s: strin
   }
 }
 
-// Returns the process exit code.
+// Returns the process exit code. The gate runs only on workflow_run, which always
+// runs from the default branch: after `checks` (any PR push or edit) and after
+// `sobeck-review` (any review). It finds the open PR by the triggering head SHA.
 export async function run(input: RunInput): Promise<number> {
   const log = input.log ?? (() => {});
   let headSha: string | undefined;
   try {
     const payload = asRecord(input.payload);
-    if (input.eventName === "pull_request_target") {
-      const pr = asRecord(payload.pull_request);
-      headSha = asRecord(pr.head).sha as string | undefined;
-      if (typeof pr.number !== "number") throw new Error("event has no pull request number");
-      await judgePull(input, pr.number, (s) => {
-        headSha = s;
-      });
-      return 0;
-    }
     if (input.eventName === "workflow_run") {
       const sha = asRecord(payload.workflow_run).head_sha;
       if (typeof sha !== "string" || sha === "") throw new Error("event has no head_sha");

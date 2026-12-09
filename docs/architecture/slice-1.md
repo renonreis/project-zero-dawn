@@ -12,7 +12,7 @@ Written 2026-12-09 by ELEUTHIA (architect, Opus). A Sonnet model cross-checked i
 | Dependencies | None at runtime. Dev only: `typescript` and `@types/node` (type check) and `@biomejs/biome` (format and lint), installed with pnpm | Every dependency in the gate is attack surface. Node has a test runner (`node --test`), JWT signing (`node:crypto`) and `fetch` built in. |
 | Glob matching | A small matcher of our own, not `path.matchesGlob` | `matchesGlob` is still experimental, skips dot-folders by default and is case-sensitive. Any of those would let a red file count as unmatched, which means green. |
 | Policy format | JSON, `policy/risk.json` | Node parses it with no dependency. Reviewable in a PR. |
-| Gate trigger | `pull_request_target`, plus a `workflow_run` re-check after a review | Both run workflow code from `main`, so a PR cannot change the gate that judges it. |
+| Gate trigger | `workflow_run`, after `checks` (every PR push or edit) and after `sobeck-review` (every review) | `workflow_run` always runs workflow code from `main`, so a PR cannot change the gate that judges it. GitHub blocks `pull_request_target` on public repos by default (found live on 2026-12-09), and this design does not need it. |
 | Who commits | GAIA, not the model | The model only edits files. Code commits, pushes and opens the PR, so git, `gh` and every token stay away from the model. |
 | Where gate code runs on the Mac | From a pinned copy of `main` outside the run's worktree | The model edits the worktree, so nothing that judges the model may run from it. |
 | Merge method | Rebase, with linear history required | Keeps every commit and its `Zd-*` trailers on `main`. Squash would fold the trailers into a list. |
@@ -81,11 +81,14 @@ Fixture tests (F1.2): one file per lane; mixed diffs; unmatched files; a secret 
 
 ### Trust boundary
 
-`sobeck.yml` runs on `pull_request_target` (`opened`, `synchronize`, `reopened`, `ready_for_review`). That event runs the workflow file from `main` and checks out `main` by default. The job, named `sobeck-eval`:
+`sobeck.yml` runs only on `workflow_run`, when `checks` or `sobeck-review` completes for a PR. `checks` runs on `pull_request` (`opened`, `synchronize`, `reopened`, `ready_for_review`, `edited`), and `sobeck-review` runs on every review. `workflow_run` always runs the workflow file from the default branch. The job, named `sobeck-eval`:
 
 1. checks out `main` (never the PR head) and runs `node src/sobeck/main.ts`;
-2. reads the PR's file list and patches from the REST API (`GET /pulls/{n}/files`, paginated);
-3. never executes, imports or installs anything from the PR.
+2. finds the open PR whose head is the triggering run's head SHA (`GET /commits/{sha}/pulls`);
+3. reads the PR's file list and patches from the REST API (`GET /pulls/{n}/files`, paginated);
+4. never executes, imports or installs anything from the PR.
+
+If a PR breaks or renames `checks.yml`, the gate never runs and the required `sobeck` check stays missing, so the PR stays blocked. That fails closed.
 
 The job's `GITHUB_TOKEN` has `contents: write` (needed to enable auto-merge), `pull-requests: write` and `checks: write`, and nothing else. Every action is pinned to a full commit SHA. The repo holds no Actions secrets.
 
@@ -115,10 +118,10 @@ The engineer cannot approve their own PRs. Their red PRs fail the check and merg
 
 ### Re-check after a review
 
-`pull_request_target` does not fire when a review is submitted. Two workflows cover that:
+A review does not trigger `checks`, so a separate relay covers it:
 
 - `sobeck-review.yml` runs on `pull_request_review`, declares `permissions: {}`, and does nothing except exist. It makes no decisions.
-- `sobeck.yml` also runs on `workflow_run` for `sobeck-review` completing. That event runs from `main`. It finds the PR from the run's head SHA and updates the same `sobeck` check run.
+- When it completes, `sobeck.yml` runs from `main` again. It finds the PR from the run's head SHA and updates the same `sobeck` check run.
 
 If a PR tampers with `sobeck-review.yml`, the worst outcome is that the re-check never fires and the PR stays held. That fails closed. The PR also touches `.github/`, so it is red anyway, and the bot cannot push it (see F1.4).
 
@@ -327,6 +330,6 @@ These are gaps that A5 does not settle. The policy above already takes the recom
 ## Known limits
 
 - The Bash deny list in the hooks is a token scan and can be evaded by an inventive command. The sandbox, the post-run lane check, GAIA owning git, and SOBECK behind it are what make that safe.
-- `pull_request_target` with a write token is a well-known foot-gun. It is safe here only because the job never checks out or runs PR code. The workflow test from F1.3 guards that.
+- A `workflow_run` job with a write token is safe only while it never checks out or runs PR code. The workflow tests from F1.3 guard that, and also that no workflow uses `pull_request_target`.
 - The Stop hook and `doneWhen` run model-written code on the Mac. The seatbelt profile and the scrubbed environment limit what that code can reach. They do not make it harmless, which is one more reason red tasks need the engineer.
 - Runs happen only while the Mac is awake (A3).
