@@ -122,7 +122,7 @@ If a PR tampers with `sobeck-review.yml`, the worst outcome is that the re-check
 
 ### Labels and branch check
 
-SOBECK sets `lane:<lane>` and, for branches named `zd/<function>/<slug>`, `fn:<function>`. When the PR author is the bot and the branch does not match `^zd/(demeter|poseidon|eleuthia|hephaestus|hades|artemis|apollo|aether|minerva)/[a-z0-9][a-z0-9-]*$`, the verdict is red (F1.6).
+SOBECK sets `lane:<lane>` and, for branches named `zd/<function>/<slug>`, `zd:<function>`. When the PR author is the bot and the branch does not match `^zd/(demeter|poseidon|eleuthia|hephaestus|hades|artemis|apollo|aether|minerva)/[a-z0-9][a-z0-9-]*$`, the verdict is red (F1.6).
 
 ### Tests
 
@@ -225,7 +225,7 @@ Each hook gets stdin fixtures for allowed and blocked inputs in both modes, plus
 - `commit-msg` adds any missing `Zd-*` trailer from `ZD_FUNCTION`, `ZD_RUN_ID`, `ZD_SPEC`, `ZD_TASK_LANE` and `ZD_MODEL`. It rejects the commit if a trailer is still missing after that. The engineer's own commits pass by carrying the trailers by hand, as `AGENTS.md` asks today.
 - `npm run setup` sets `core.hooksPath` to `githooks` for interactive work. GAIA commits with `git -c core.hooksPath=$ZD_CONTROL_DIR/githooks`, so the hook that runs is the one from `main`, never the worktree's copy.
 - Branch names are checked by GAIA before it creates a worktree and by SOBECK on bot PRs.
-- SOBECK applies the `lane:*` and `fn:*` labels.
+- SOBECK applies the `lane:*` and `zd:*` labels.
 
 ## F1.7 GAIA v0
 

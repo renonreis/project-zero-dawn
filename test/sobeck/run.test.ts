@@ -57,7 +57,7 @@ test("run: a green PR gets a success check and auto-merge", async () => {
 test("run: a red PR gets a failure check, auto-merge off, stale lane label removed", async () => {
   const { client, calls } = fakeClient(
     routes([file("src/sobeck/run.ts")], {
-      [`GET /repos/${REPO}/issues/7/labels`]: [{ name: "lane:green" }, { name: "fn:apollo" }],
+      [`GET /repos/${REPO}/issues/7/labels`]: [{ name: "lane:green" }, { name: "zd:apollo" }],
     }),
   );
   const code = await run({
@@ -74,9 +74,9 @@ test("run: a red PR gets a failure check, auto-merge off, stale lane label remov
   assert.equal(find(calls, "disablePullRequestAutoMerge").length, 1);
   assert.equal(find(calls, "enablePullRequestAutoMerge").length, 0);
   assert.equal(find(calls, "DELETE", `/repos/${REPO}/issues/7/labels/lane%3Agreen`).length, 1);
-  assert.equal(find(calls, "DELETE").length, 1, "fn: labels are left alone");
+  assert.equal(find(calls, "DELETE").length, 1, "zd: labels are left alone");
   const [labels] = find(calls, "POST", `/repos/${REPO}/issues/7/labels`);
-  assert.deepEqual(body<{ labels: string[] }>(labels).labels, ["lane:red", "fn:apollo"]);
+  assert.deepEqual(body<{ labels: string[] }>(labels).labels, ["lane:red", "zd:apollo"]);
 });
 
 test("run: an existing sobeck check run is updated, not duplicated", async () => {

@@ -9,7 +9,7 @@ test("verdict: a green PR is cleared and labelled", () => {
   const v = computeVerdict(facts());
   assert.equal(v.lane, "green");
   assert.equal(v.cleared, true);
-  assert.deepEqual(v.labels, ["lane:green", "fn:apollo"]);
+  assert.deepEqual(v.labels, ["lane:green", "zd:apollo"]);
 });
 
 test("verdict: a red PR with no review is held", () => {
