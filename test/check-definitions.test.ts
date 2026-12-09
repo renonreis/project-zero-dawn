@@ -7,6 +7,9 @@ test("check definitions: every file that changes what check or test does is red"
   const files = [
     "package.json",
     "package-lock.json",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    ".pnpmfile.cjs",
     "tsconfig.json",
     "biome.json",
     ".npmrc",

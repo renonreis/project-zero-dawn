@@ -4,7 +4,7 @@
     "red": {
       "paths": ["policy/**", "src/policy/**", "src/sobeck/**", "src/hooks/**", "src/githooks/**", "src/gaia/**",
                 "githooks/**", "**/.claude/**", ".github/**", "**/AGENTS.md", "**/CLAUDE.md",
-                "package.json", "package-lock.json", "tsconfig*.json", "biome.json*", ".npmrc", ".nvmrc",
+                "package.json", "package-lock.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".pnpmfile.*", "tsconfig*.json", "biome.json*", ".npmrc", ".nvmrc",
                 ".node-version", ".gitattributes",
                 "**/auth/**", "**/billing/**", "**/migrations/**", "**/secrets/**", "**/.env*"],
       "content": ["-----BEGIN [A-Z ]*PRIVATE KEY-----", "gh[pousr]_[A-Za-z0-9]{20,}", "github_pat_[A-Za-z0-9_]{20,}", "sk-ant-[A-Za-z0-9-]{20,}"]

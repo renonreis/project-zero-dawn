@@ -62,6 +62,9 @@ test("red: every check-definition file is red", () => {
   const files = [
     "package.json",
     "package-lock.json",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    ".pnpmfile.cjs",
     "tsconfig.json",
     "tsconfig.build.json",
     "biome.json",

@@ -4,9 +4,10 @@ Project Zero Dawn is an agent factory. Read `docs/scope/scope.md` before you cha
 
 ## Commands
 
-- `npm run check`: Biome check plus `tsc --noEmit`.
-- `npm test`: run the tests with `node --test`.
-- `npm run format`: format the code with Biome, in place.
+- `pnpm install`: install the dev dependencies. Use pnpm, never npm or yarn.
+- `pnpm check`: Biome check plus `tsc --noEmit`.
+- `pnpm test`: run the tests with `node --test`.
+- `pnpm format`: format the code with Biome, in place.
 
 ## Rules
 
