@@ -8,6 +8,7 @@ Project Zero Dawn is an agent factory. Read `docs/scope/scope.md` before you cha
 - `pnpm check`: Biome check plus `tsc --noEmit`.
 - `pnpm test`: run the tests with `node --test`.
 - `pnpm format`: format the code with Biome, in place.
+- `pnpm ruleset:apply [--dry-run]`: apply `.github/rulesets/main.json` to GitHub. Only the engineer runs it, or tells you to.
 
 ## Rules
 

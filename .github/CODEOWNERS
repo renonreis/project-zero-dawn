@@ -1,0 +1,32 @@
+# Generated from the red paths in policy/risk.json. A test keeps the two in sync.
+# Every red path needs the engineer's review (D5). Content-pattern red has no line
+# here, because CODEOWNERS only sees paths; SOBECK holds those PRs.
+
+policy/** @renonreis
+src/policy/** @renonreis
+src/sobeck/** @renonreis
+src/hooks/** @renonreis
+src/githooks/** @renonreis
+src/gaia/** @renonreis
+src/ruleset/** @renonreis
+githooks/** @renonreis
+**/.claude/** @renonreis
+.github/** @renonreis
+**/AGENTS.md @renonreis
+**/CLAUDE.md @renonreis
+package.json @renonreis
+package-lock.json @renonreis
+pnpm-lock.yaml @renonreis
+pnpm-workspace.yaml @renonreis
+.pnpmfile.* @renonreis
+tsconfig*.json @renonreis
+biome.json* @renonreis
+.npmrc @renonreis
+.nvmrc @renonreis
+.node-version @renonreis
+.gitattributes @renonreis
+**/auth/** @renonreis
+**/billing/** @renonreis
+**/migrations/** @renonreis
+**/secrets/** @renonreis
+**/.env* @renonreis
