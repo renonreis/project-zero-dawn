@@ -1,0 +1,278 @@
+# Project Zero Dawn: product scope
+
+An agent factory for the engineer's software projects. It aims for near-total autonomy, and it is built so the engineer learns how to make that autonomy safe. This file covers what to build and in what order. It does not cover how to build it or which tools to use; the architect step decides that.
+
+Written 2026-12-09 by DEMETER (scope). Fresh start: an earlier attempt was deliberately not read. The engineer compares the two after reviewing this scope.
+
+## Status at a glance
+
+| # | Slice | Outcome | Autonomy | Status |
+|---|-------|---------|----------|--------|
+| 1 | Pilot pipeline | The factory gates its own repo: bot identity, ruleset, SOBECK, hooks, green auto-merge | N2 (green) | Not started |
+| 2 | Deterministic task flow | One task goes from spec to merged PR through code-driven stages | N2 | Not started |
+| 3 | Measure and run unattended | Metrics, promotion engine, eval suite, capped night loop | N2 | Not started |
+| 4 | Yellow lane | Cross-model review gate; yellow auto-merges once promoted | N3 (yellow) | Not started |
+| 5 | Second repo | A second repo runs on the factory | N2 → N3 | Not started |
+| 6 | Self-planned backlog | Agent proposes and orders its own backlog | N4 | Not started |
+
+Current level: none (nothing built yet). Open questions: none.
+
+## Vocabulary
+
+- **Lane**: the risk class of a change, computed by code from the policy file. A PR takes the highest lane among the files it touches.
+  - **Green**: UI, copy, tests, refactors outside risk areas. Checks pass → auto-merge.
+  - **Yellow**: business rules, new APIs, new dependencies. Checks pass and a cross-model review reports no blocking finding → auto-merge.
+  - **Red**: auth, billing, migrations, secrets, the factory's control surface. Always a human PR review.
+  - **Unmatched**: a change outside every declared area goes through like green, with no extra friction.
+- **Level** (autonomy ladder): N1 agent opens PRs, engineer merges · N2 green auto-merges · N3 yellow auto-merges · N4 agent plans its own backlog. Each level applies per lane and per repo.
+- **SOBECK**: the gate. A program, not an AI.
+- **GAIA**: the orchestrator (control plane).
+- **Functions**: DEMETER scope · POSEIDON audit · ELEUTHIA architect · HEPHAESTUS develop · HADES check · ARTEMIS test · APOLLO document · AETHER sync · MINERVA debug. These names are tracking labels only.
+
+## Decisions
+
+The engineer made these decisions. They are settled and this scope builds on them.
+
+### D1. Near-total autonomy is the target, reached gradually
+**Why:** the goal is a factory that ships most work without the engineer, but trust has to be earned by evidence. Each step up is small enough that a failure is cheap and teaches something.
+
+### D2. Deterministic flows wherever possible
+A code control plane decides when the agent runs, what context it gets, and whether its output advances. The LLM does only judgment work (writing specs, writing code, reviewing, diagnosing), and code validates its output before anything advances.
+**Why:** code behaves the same way every time, can be tested, and cannot be talked out of a rule. Keeping the model in a narrow judgment role keeps the blast radius small and the behaviour easy to audit.
+
+### D3. Risk is declarative
+A policy file maps paths and content patterns to lanes (green, yellow, red, as in [Vocabulary](#vocabulary)). Changes outside every area pass with no friction.
+**Why:** a reviewable file beats ad hoc judgment per PR. Changing what counts as risky is then a visible, versioned change. Friction goes only where the risk is.
+
+### D4. The gate is a program, not an AI (SOBECK)
+**Why:** the thing that says "this may merge" must be deterministic and impossible to persuade. An AI gate could be prompt-injected, would be non-reproducible, and would be judged by the same kind of system it is judging.
+
+### D5. Human approval must be unforgeable
+The agent commits and opens PRs as its own bot identity (a GitHub App). Approvals live in GitHub (rulesets, required checks, CODEOWNERS, PR review), never in commit trailers or files the agent can write.
+**Why:** anything the agent can write, it can forge. GitHub's review and ruleset system checks identity on the server, and the bot cannot approve its own PR or bypass the ruleset.
+
+### D6. Claude Code hooks enforce rules inside the session
+PreToolUse blocks risky paths and commands. Stop runs the checks and refuses to end the session while they fail. PostToolUse runs the formatter. A sandbox and permission denies sit on top.
+**Why:** catching a violation while the agent works is cheaper than catching it at PR time, and it gives the agent fast feedback. The hooks are the first line of defence. SOBECK in CI is the line that cannot be skipped.
+
+### D7. Autonomy ladder promoted by metrics from deterministic logs
+N1 → N2 → N3 → N4 as in [Vocabulary](#vocabulary). The red lane never automates. Deploying, spending money and deleting data always ask the engineer.
+**Why:** promotion should follow measured behaviour, not mood. Logs written by code are the only evidence the agent cannot shade. Some actions cannot be undone, so no metric unlocks them.
+
+### D8. Claude models only, on Claude Pro
+Headless `claude -p` shares the Pro quota, so the quota is the ceiling on autonomy. No paid API without the engineer's OK.
+**Why:** one model family and one subscription keep cost fixed and predictable. Making the quota the explicit ceiling forces the factory to spend tokens on work that matters.
+
+### D9. Names are tracking labels
+GAIA orchestrates. The function names and SOBECK are listed in [Vocabulary](#vocabulary). The names appear in:
+- git trailers (`Zd-Function`, `Zd-Run`, `Zd-Spec`, `Zd-Lane`, `Zd-Model`), added by a commit-msg hook
+- branches named `zd/<function>/<slug>`
+- PR labels and JSONL run logs
+
+They never appear as personas in prompts. No art or logos from the game.
+**Why:** stable names let code join a commit, a PR, a run log and a spec without guessing. Personas would add tokens and role-play without making the output better.
+
+### D10. Prompts and skills have three parts: goal, effort, done when
+"Done when" is a list of pass/fail checks.
+**Why:** a pass/fail end state can be checked by code (D2). Stating the effort explicitly stops both gold-plating and under-thinking.
+
+### D11. Ideas adopted from evaluated sources
+- From `jsmastery-pro/skills`: fixed file ownership per function; an acceptance-criteria thread from spec to test; a skill size linter in CI.
+- From harnaissance: a worktree per task; an executable definition of done; retry with compressed errors only; a JSONL run log with tokens and tool calls; an eval suite replayed from fixed commits against a baseline; cost caps and usage-limit backoff.
+- From a third evaluated source: only the gate as a program and the declarative risk file.
+
+**Why:** these ideas were each judged on their own merits and fit D2 to D7. Everything else in those sources was left out on purpose.
+
+## Engineer answers (2026-12-09)
+
+| # | Question | Answer | Consequence |
+|---|----------|--------|-------------|
+| A1 | Which repo is the pilot? | **`project-zero-dawn` itself** | The factory gates its own development from slice 1. |
+| A2 | The factory repo was private, and GitHub Free gives private repos no rulesets. How to close that gap? | **Make it public.** Done on 2026-12-09. | Rulesets, required checks and CODEOWNERS now work here. Nothing private may ever be committed. |
+| A3 | Where does the control plane run at first? | **On the engineer's Mac** | The Pro login never leaves the machine. Unattended runs happen only while the Mac is awake. |
+| A4 | How much Pro quota may night loops use? | **None until slice 3.** From then on, at most one 5-hour window per night, stopping at the first usage-limit signal. | Slices 1 and 2 run only when the engineer starts them. |
+| A5 | What is red inside the factory repo? | **Only the control surface** | Red: policy file, SOBECK, hooks and session settings, CI workflows, CODEOWNERS, ruleset definitions, bot permissions, `AGENTS.md`/`CLAUDE.md`. Yellow: prompts and skills. Green: docs and tests. |
+| A6 | When does a lane move up a level? | **After 20 agent PRs at the current level with 0 reverts and 0 escaped-bug fixes within 14 days.** Any revert or escape drops the lane one level at once. | Computed by code from run logs and GitHub (slice 3). A promotion takes effect through a red PR the engineer merges. |
+| A7 | How should slices be delivered? | **One PR per feature** | Small PRs. Most of them are red, so the engineer reviews them. A slice is done when all its PRs are merged. |
+| A8 | Which repo comes second? | **Chosen.** The name is kept out of this public repo (see [Project registry](#project-registry)). | Slice 5 targets a repo with real yellow and red areas. |
+| A9 | GitHub does not let anyone approve their own PR. How do the engineer's own red PRs merge? | **The engineer is the only bypass actor on the `main` ruleset, in pull-request-only mode.** | No direct pushes, ever. Every bypass happens on a PR and leaves a trace. The bot is never a bypass actor (F1.4). |
+| A10 | Who owns the GitHub App, and what is it called? | **The engineer's personal account owns it, under a neutral name.** | The engineer creates the App (F1.1). The name uses no names from the game and must be unique on GitHub. |
+
+## Slices
+
+Each feature lists its definition of done as pass/fail checks. A slice is done when every check in it passes.
+
+### Slice 1: Pilot pipeline (N2 green, on `project-zero-dawn`)
+
+Goal: the factory repo is protected by GitHub, gated by SOBECK, and an agent working in it can open PRs as a bot. Green PRs auto-merge. Nothing else does.
+
+Bootstrap note: almost every feature in this slice touches the control surface, so it is red and the engineer merges it by hand. That is expected.
+
+**F1.1 Bot identity**
+- [ ] A GitHub App exists and is installed only on `project-zero-dawn`, with the fewest permissions that let it push branches and open PRs.
+- [ ] Agent runs authenticate as the App. They never use the engineer's own token.
+- [ ] Commits and PRs from agent runs show the App as author.
+- [ ] The App's key lives outside the repo, and a check proves the repo contains no key material.
+
+**F1.2 Risk policy file**
+- [ ] One declarative file maps path globs and content patterns to green, yellow and red.
+- [ ] It encodes A5: the control surface is red, prompts and skills are yellow, docs and tests are green.
+- [ ] Red also lists the standard areas (auth, billing, migrations, secrets), so the same file format works in other repos.
+- [ ] Fixture tests cover: one file per lane; mixed diffs (the highest lane wins); unmatched files (treated as green); and a secret-looking content pattern inside a green path (red).
+
+**F1.3 SOBECK v1 (deterministic gate)**
+- [ ] Runs in CI on every PR and reports one required status check.
+- [ ] Computes the lane from the policy file and the diff, then labels the PR with its lane.
+- [ ] Gives the same verdict for the same input. Errors, unknown cases or an unreadable policy fail closed: the PR is treated as red.
+- [ ] Runs the gate and the policy file from the base branch, so a PR cannot change the rules it is judged by.
+- [ ] Green with all checks passing → auto-merge is enabled. Yellow at N2, or red → the PR waits for the engineer.
+- [ ] Tests prove both paths: a green PR is cleared, and a PR that edits SOBECK itself is held.
+
+**F1.4 Ruleset, required checks, CODEOWNERS**
+- [ ] The `main` ruleset requires a PR, requires SOBECK and the repo's checks, and blocks force-push and deletion.
+- [ ] CODEOWNERS assigns every red path to the engineer, and the ruleset requires code-owner review.
+- [ ] The bot is not a bypass actor. The engineer is the only bypass actor, in pull-request-only mode (A9).
+- [ ] The ruleset definition is versioned in the repo (red), so changes to it are reviewable.
+- [ ] Forgery test: a bot PR that touches a red path and carries a fake approval trailer, or an approval written in a file, still cannot merge.
+
+**F1.5 Session hooks and sandbox**
+- [ ] PreToolUse blocks edits to red paths and blocks risky commands: force push, history rewrite, deleting outside the worktree, reading secrets, network calls outside an allow list.
+- [ ] Stop runs the repo's checks and refuses to end the session while they fail.
+- [ ] PostToolUse runs the formatter on the files that were touched.
+- [ ] The sandbox and permission denies are on, and the agent cannot edit hook or settings files, because they are red and denied.
+- [ ] Each hook has a test showing that it blocks or passes as intended.
+
+**F1.6 Tracking conventions**
+- [ ] A commit-msg hook adds the `Zd-Function`, `Zd-Run`, `Zd-Spec`, `Zd-Lane` and `Zd-Model` trailers, and rejects a commit when a value is missing.
+- [ ] Agent branches follow `zd/<function>/<slug>`. Any other agent branch name is rejected.
+- [ ] PRs carry function and lane labels.
+
+**F1.7 GAIA v0: manual run harness on the Mac (A3)**
+- [ ] The engineer starts a task with one command.
+- [ ] GAIA creates a worktree and branch, then runs `claude -p` with a goal/effort/done-when prompt and only the context the task declares.
+- [ ] Each task has an executable definition of done. GAIA checks it, not the model.
+- [ ] Retries send only the compressed failing output, up to a fixed limit, then stop and report.
+- [ ] One JSONL record per run: run id, function, task, model, tokens, tool calls, duration, retries, outcome, PR link.
+- [ ] Per-run caps (tokens, turns, wall time) are enforced. A usage-limit signal makes GAIA back off and stop instead of looping.
+- [ ] The PR is opened as the bot.
+
+**F1.8 Pilot exit check**
+- [ ] At least 5 real agent PRs in green paths (docs or tests) auto-merged without the engineer touching them.
+- [ ] At least 1 agent attempt on a red path was blocked by a hook, and 1 was held by SOBECK and the ruleset.
+- [ ] The forgery test from F1.4 passes against the live repo.
+- [ ] Every one of those runs has a complete JSONL record.
+
+### Slice 2: Deterministic task flow (N2)
+
+Goal: a task moves through stages that code advances. The model only fills each stage.
+
+**F2.1 Stage machine**
+- [ ] A task's states and transitions are defined in code: scope → architect → develop → check → test → document → PR.
+- [ ] Code validates each stage's output against a schema before the next stage starts. Invalid output triggers a retry with compressed errors, then stops.
+- [ ] Each stage runs in a fresh context with only what it declares as input.
+
+**F2.2 Fixed file ownership**
+- [ ] Each function has a declared set of paths it may write.
+- [ ] A hook and SOBECK reject writes outside that set.
+
+**F2.3 Acceptance-criteria thread**
+- [ ] Every acceptance criterion in a spec has a stable id.
+- [ ] Each id maps to at least one test.
+- [ ] SOBECK fails a PR when a criterion in its spec has no test.
+
+**F2.4 Prompt and skill format**
+- [ ] Every prompt and skill has goal, effort and done-when sections. A linter in CI rejects any that do not.
+- [ ] A size linter in CI enforces a maximum skill size.
+
+**F2.5 MINERVA on failure**
+- [ ] When a stage exhausts its retries, GAIA opens a diagnosis task with the logs.
+- [ ] The diagnosis output is a structured finding that code can route: to a fix task, to the engineer, or to drop the task.
+
+### Slice 3: Measure and run unattended (N2)
+
+Goal: autonomy decisions come from numbers, and the factory can work at night within a fixed budget.
+
+**F3.1 Metrics from logs**
+- [ ] A report computed only from JSONL logs and GitHub data shows, per lane and per repo: PRs, first-pass rate, retries, reverts, escaped bugs, tokens per merged PR, and quota used.
+
+**F3.2 Promotion engine (A6)**
+- [ ] Code evaluates the A6 rule: 20 PRs, 0 reverts, 0 escapes within 14 days.
+- [ ] When the rule passes, code opens a red PR proposing the promotion. When it fails, code demotes the lane immediately.
+- [ ] Tests cover the edges of the rule (for example 19 vs 20 PRs, a revert on day 13 vs day 15).
+
+**F3.3 Eval suite**
+- [ ] A fixed set of tasks is replayed from pinned commits, and the results are compared with a stored baseline.
+- [ ] Any change to prompts, skills or model routing must run the suite and show no regression against the baseline before it can merge.
+
+**F3.4 Night loop (A4)**
+- [ ] A scheduled loop on the Mac picks ready tasks.
+- [ ] It uses at most one 5-hour Pro window per night and stops at the first usage-limit signal.
+- [ ] It writes a morning summary: what merged, what waits on the engineer, and quota used.
+
+### Slice 4: Yellow lane (N3)
+
+Goal: business-logic changes can merge without the engineer, once the metrics earn it.
+
+**F4.1 Cross-model review**
+- [ ] Yellow PRs get a review from the contrasting Claude model (Opus-authored code is reviewed by Sonnet, and the reverse).
+- [ ] Findings come out in a fixed schema, with a severity and a "blocking" flag that code validates.
+
+**F4.2 SOBECK yellow rule**
+- [ ] Yellow PRs auto-merge only when all of these hold: checks pass, the review produced valid output, there is no blocking finding, and the yellow lane is at N3 for that repo.
+- [ ] A missing or malformed review counts as blocking.
+
+**F4.3 Dependency and API detection**
+- [ ] A new dependency or a new public API in a PR forces the lane to at least yellow, whatever paths it touches.
+
+**F4.4 Yellow exit check**
+- [ ] The yellow lane in `project-zero-dawn` reached N3 through the F3.2 promotion engine, not by hand.
+
+### Slice 5: Second repo (A8)
+
+Goal: the factory works on a real product repo with its own policy file.
+
+**F5.1 Install from the factory**
+- [ ] The repo uses the factory's gate, hooks and conventions from `project-zero-dawn` and keeps only its own policy file and checks.
+- [ ] Any earlier gate workflow or ruleset in that repo is replaced by the factory's.
+
+**F5.2 Repo policy**
+- [ ] The policy file covers that repo's red areas (release config, secrets, anything else the repo declares) and its yellow areas (public APIs, new dependencies).
+
+**F5.3 Start at N2**
+- [ ] Green auto-merges there. Yellow and red wait for the engineer until that repo's own metrics promote them.
+
+### Slice 6: Self-planned backlog (N4)
+
+Goal: the agent proposes what to work on next. Code and the engineer decide what runs.
+
+**F6.1 Backlog proposals**
+- [ ] AETHER and POSEIDON turn audits, failing evals and open issues into backlog items, each with acceptance criteria.
+- [ ] Code validates each item against a schema before it enters the queue.
+
+**F6.2 Ordering under budget**
+- [ ] GAIA orders the queue within the quota budget.
+- [ ] Red items are never auto-queued for merge. They become PRs for the engineer.
+
+**F6.3 N4 gate**
+- [ ] N4 for a repo turns on only through the A6 rule, applied to planned tasks, through a red PR.
+
+## Out of scope / deferred
+
+- **Never automated:** merging red-lane changes, deploying, spending money, deleting data. These always ask the engineer (D7).
+- **Paid API use** and any non-Claude model (D8).
+- **Running the control plane on a remote server or in CI.** Revisit only if the Mac becomes the bottleneck for night loops (A3).
+- **Private repos.** They need GitHub Pro or to become public before the factory can gate them.
+- **Repos beyond the second one.** They come after slice 5.
+- **Packaging the factory** as a plugin or marketplace item.
+- **A visual dashboard.** Slice 3's report is enough.
+- **Comparing with the earlier attempt.** The engineer does it after reviewing this scope.
+
+## Project registry
+
+Which projects the factory runs on, their status, and follow-ups about them stay out of this public repo. That control arrives later with the harness, as private configuration the factory reads.
+
+- [ ] Before slice 5 starts, the harness has a private project registry. This repo names no other project.
+
+## Open questions
+
+None. Questions 1 and 2 were answered as A9 and A10.
