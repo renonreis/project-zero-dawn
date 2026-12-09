@@ -1,0 +1,15 @@
+name: sobeck-review
+
+# Exists only so that a review fires a workflow_run event that sobeck.yml listens to.
+# It makes no decisions.
+on:
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions: {}
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "review event received; sobeck.yml re-checks the PR"

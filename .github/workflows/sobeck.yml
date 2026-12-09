@@ -1,0 +1,42 @@
+name: sobeck
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+  workflow_run:
+    workflows: [sobeck-review]
+    types: [completed]
+
+permissions: {}
+
+# One evaluation at a time per head commit, so re-checks do not race.
+concurrency:
+  group: sobeck-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  sobeck-eval:
+    # pull_request_target runs this file from the PR's base branch, and checkout would
+    # take the gate code from there too. Judge only PRs into the default branch, and
+    # always run the gate from the default branch: a PR into a bot branch must not run
+    # a gate the bot wrote. The bot cannot edit this file (no workflows permission).
+    if: >-
+      github.event_name == 'workflow_run' ||
+      github.event.pull_request.base.ref == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      checks: write
+    steps:
+      # The default branch, never the PR head.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - run: node src/sobeck/main.ts
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

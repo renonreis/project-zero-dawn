@@ -1,0 +1,200 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createClient } from "../../src/sobeck/github.ts";
+import { run } from "../../src/sobeck/run.ts";
+import { realPolicy } from "../helpers.ts";
+import { BOT, type Call, fakeClient, file, HEAD } from "./helpers.ts";
+
+const REPO = "o/r";
+const pull = {
+  number: 7,
+  node_id: "PR_7",
+  state: "open",
+  changed_files: 1,
+  head: { sha: HEAD, ref: "zd/apollo/x" },
+  user: { login: BOT },
+};
+
+function routes(files: unknown[], extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    [`GET /repos/${REPO}/pulls/7`]: { ...pull, changed_files: files.length },
+    [`GET /repos/${REPO}/pulls/7/files`]: files,
+    [`GET /repos/${REPO}/pulls/7/reviews`]: [],
+    [`GET /repos/${REPO}/commits/${HEAD}/check-runs?check_name=sobeck`]: { check_runs: [] },
+    [`GET /repos/${REPO}/issues/7/labels`]: [],
+    ...extra,
+  };
+}
+
+// The body a call sent, asserting the call happened.
+function body<T>(call: Call | undefined): T {
+  assert.ok(call, "expected call was not made");
+  return call.body as T;
+}
+
+const prEvent = { pull_request: { number: 7, head: { sha: HEAD } } };
+const find = (calls: Call[], method: string, path?: string) =>
+  calls.filter((c) => c.method === method && (path === undefined || c.path === path));
+
+test("run: a green PR gets a success check and auto-merge", async () => {
+  const { client, calls } = fakeClient(routes([file("docs/a.md")]));
+  const code = await run({
+    client,
+    repo: REPO,
+    eventName: "pull_request_target",
+    payload: prEvent,
+    policy: realPolicy,
+    codeOwnersText: "* @renonreis",
+  });
+  assert.equal(code, 0);
+  const [check] = find(calls, "POST", `/repos/${REPO}/check-runs`);
+  assert.equal(body<{ conclusion: string }>(check).conclusion, "success");
+  assert.equal(body<{ head_sha: string }>(check).head_sha, HEAD);
+  assert.equal(find(calls, "enablePullRequestAutoMerge").length, 1);
+  assert.equal(find(calls, "disablePullRequestAutoMerge").length, 0);
+});
+
+test("run: a red PR gets a failure check, auto-merge off, stale lane label removed", async () => {
+  const { client, calls } = fakeClient(
+    routes([file("src/sobeck/run.ts")], {
+      [`GET /repos/${REPO}/issues/7/labels`]: [{ name: "lane:green" }, { name: "fn:apollo" }],
+    }),
+  );
+  const code = await run({
+    client,
+    repo: REPO,
+    eventName: "pull_request_target",
+    payload: prEvent,
+    policy: realPolicy,
+    codeOwnersText: "* @renonreis",
+  });
+  assert.equal(code, 0);
+  const [check] = find(calls, "POST", `/repos/${REPO}/check-runs`);
+  assert.equal(body<{ conclusion: string }>(check).conclusion, "failure");
+  assert.equal(find(calls, "disablePullRequestAutoMerge").length, 1);
+  assert.equal(find(calls, "enablePullRequestAutoMerge").length, 0);
+  assert.equal(find(calls, "DELETE", `/repos/${REPO}/issues/7/labels/lane%3Agreen`).length, 1);
+  assert.equal(find(calls, "DELETE").length, 1, "fn: labels are left alone");
+  const [labels] = find(calls, "POST", `/repos/${REPO}/issues/7/labels`);
+  assert.deepEqual(body<{ labels: string[] }>(labels).labels, ["lane:red", "fn:apollo"]);
+});
+
+test("run: an existing sobeck check run is updated, not duplicated", async () => {
+  const { client, calls } = fakeClient(
+    routes([file("docs/a.md")], {
+      [`GET /repos/${REPO}/commits/${HEAD}/check-runs?check_name=sobeck`]: {
+        check_runs: [{ id: 99 }],
+      },
+    }),
+  );
+  await run({
+    client,
+    repo: REPO,
+    eventName: "pull_request_target",
+    payload: prEvent,
+    policy: realPolicy,
+    codeOwnersText: undefined,
+  });
+  assert.equal(find(calls, "PATCH", `/repos/${REPO}/check-runs/99`).length, 1);
+  assert.equal(find(calls, "POST", `/repos/${REPO}/check-runs`).length, 0);
+});
+
+test("run: a failure to enable auto-merge does not change the check", async () => {
+  const { client, calls } = fakeClient(
+    routes([file("docs/a.md")], {
+      "GRAPHQL enablePullRequestAutoMerge": () => {
+        throw new Error("Pull request is in clean status");
+      },
+    }),
+  );
+  const code = await run({
+    client,
+    repo: REPO,
+    eventName: "pull_request_target",
+    payload: prEvent,
+    policy: realPolicy,
+    codeOwnersText: undefined,
+  });
+  assert.equal(code, 0);
+  const checks = find(calls, "POST", `/repos/${REPO}/check-runs`);
+  assert.equal(checks.length, 1);
+  assert.equal(body<{ conclusion: string }>(checks[0]).conclusion, "success");
+});
+
+test("run: workflow_run re-checks the open PR with that head", async () => {
+  const { client, calls } = fakeClient(
+    routes([file("docs/a.md")], { [`GET /repos/${REPO}/commits/${HEAD}/pulls`]: [pull] }),
+  );
+  const code = await run({
+    client,
+    repo: REPO,
+    eventName: "workflow_run",
+    payload: { workflow_run: { head_sha: HEAD } },
+    policy: realPolicy,
+    codeOwnersText: undefined,
+  });
+  assert.equal(code, 0);
+  assert.equal(find(calls, "POST", `/repos/${REPO}/check-runs`).length, 1);
+});
+
+test("run: workflow_run with no open PR does nothing", async () => {
+  const { client, calls } = fakeClient({ [`GET /repos/${REPO}/commits/${HEAD}/pulls`]: [] });
+  const code = await run({
+    client,
+    repo: REPO,
+    eventName: "workflow_run",
+    payload: { workflow_run: { head_sha: HEAD } },
+    policy: realPolicy,
+    codeOwnersText: undefined,
+  });
+  assert.equal(code, 0);
+  assert.equal(calls.filter((c) => c.method !== "GET").length, 0);
+});
+
+test("run: an API error marks the check as failed and exits 1", async () => {
+  const { client, calls } = fakeClient(
+    routes([], {
+      [`GET /repos/${REPO}/pulls/7/files`]: () => {
+        throw new Error("boom");
+      },
+    }),
+  );
+  const code = await run({
+    client,
+    repo: REPO,
+    eventName: "pull_request_target",
+    payload: prEvent,
+    policy: realPolicy,
+    codeOwnersText: undefined,
+  });
+  assert.equal(code, 1);
+  const [check] = find(calls, "POST", `/repos/${REPO}/check-runs`);
+  assert.equal(body<{ conclusion: string }>(check).conclusion, "failure");
+});
+
+test("run: an unknown event exits 1", async () => {
+  const { client } = fakeClient({});
+  const code = await run({
+    client,
+    repo: REPO,
+    eventName: "push",
+    payload: {},
+    policy: realPolicy,
+    codeOwnersText: undefined,
+  });
+  assert.equal(code, 1);
+});
+
+test("github client: the token is never sent to a host other than the API", async () => {
+  let fetched = 0;
+  const fetchFn = (async () => {
+    fetched++;
+    return new Response("[]", {
+      status: 200,
+      headers: { link: '<https://evil.example/x>; rel="next"' },
+    });
+  }) as typeof fetch;
+  const client = createClient({ token: "t", fetchFn });
+  await assert.rejects(client.paginate("/repos/o/r/pulls/7/files"), /refusing to call/);
+  assert.equal(fetched, 1);
+});
