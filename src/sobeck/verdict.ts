@@ -1,0 +1,164 @@
+import { laneOfDiff } from "../policy/lane.ts";
+import { LANES_BY_RISK, type Lane, type PolicyLoad } from "../policy/policy.ts";
+import { BRANCH_PATTERN, MAX_FILES, YELLOW_AUTO_LEVEL, YELLOW_LEVEL } from "./config.ts";
+import { type GhFile, mapFile } from "./files.ts";
+
+// One entry of `GET /pulls/{n}/reviews`.
+export type GhReview = {
+  state: string;
+  commit_id?: string | null;
+  user?: { login?: string } | null;
+};
+
+export type PrFacts = {
+  number: number;
+  headSha: string;
+  author: string;
+  headBranch: string;
+  files: GhFile[];
+  changedFiles: number;
+  reviews: GhReview[];
+  codeOwners: string[];
+  botLogin: string;
+  policy: PolicyLoad;
+};
+
+export type PerFile = { path: string; lane: Lane; reason: string };
+
+export type Verdict = {
+  lane: Lane;
+  cleared: boolean;
+  reasons: string[];
+  labels: string[];
+  perFile: PerFile[];
+};
+
+function rank(lane: Lane): number {
+  return LANES_BY_RISK.length - LANES_BY_RISK.indexOf(lane);
+}
+
+const failClosed = (reason: string): Verdict => ({
+  lane: "red",
+  cleared: false,
+  reasons: [reason],
+  labels: ["lane:red"],
+  perFile: [],
+});
+
+// Does a code owner's approval stand on the current head?
+export function codeOwnerApproval(
+  reviews: GhReview[],
+  headSha: string,
+  codeOwners: string[],
+): { approved: boolean; by: string[] } {
+  const owners = new Set(codeOwners.map((o) => o.toLowerCase()));
+  const latest = new Map<string, GhReview>();
+  for (const review of reviews) {
+    const login = review.user?.login;
+    if (typeof login !== "string" || login === "") continue;
+    // A plain comment (or a pending draft) does not change what a reviewer decided.
+    if (review.state === "COMMENTED" || review.state === "PENDING") continue;
+    latest.set(login.toLowerCase(), review);
+  }
+  const by: string[] = [];
+  for (const [login, review] of latest) {
+    if (review.state === "APPROVED" && review.commit_id === headSha && owners.has(login)) {
+      by.push(login);
+    }
+  }
+  return { approved: by.length > 0, by };
+}
+
+function judge(facts: PrFacts): Verdict {
+  const reasons: string[] = [];
+  const perFile: PerFile[] = [];
+  let lane: Lane = "green";
+  const raise = (to: Lane) => {
+    if (rank(to) > rank(lane)) lane = to;
+  };
+
+  if (!Array.isArray(facts.files)) return failClosed("file list is not a list");
+  const count = facts.files.length;
+  if (count >= MAX_FILES || count !== facts.changedFiles) {
+    raise("red");
+    reasons.push(`truncated file list (${count} collected, ${facts.changedFiles} changed)`);
+  }
+
+  for (const file of facts.files) {
+    const mapped = mapFile(file);
+    if (mapped.forcedRed !== undefined) {
+      raise("red");
+      perFile.push({ path: mapped.path, lane: "red", reason: mapped.forcedRed });
+    } else if (mapped.entry) {
+      const result = laneOfDiff(facts.policy, [mapped.entry]);
+      raise(result.lane);
+      perFile.push({ path: mapped.path, lane: result.lane, reason: result.reason });
+    }
+  }
+  if (count === 0) {
+    // Nothing to judge from files: let the policy say (it is red when it is unreadable).
+    const result = laneOfDiff(facts.policy, []);
+    raise(result.lane);
+    reasons.push(result.reason);
+  } else if (!facts.policy.ok) {
+    raise("red");
+    reasons.push(facts.policy.reason);
+  }
+
+  const fn = BRANCH_PATTERN.exec(facts.headBranch)?.[1];
+  if (facts.author.toLowerCase() === facts.botLogin.toLowerCase() && fn === undefined) {
+    raise("red");
+    reasons.push(`bot branch "${facts.headBranch}" does not match zd/<function>/<slug>`);
+  }
+
+  let cleared: boolean;
+  if (lane === "green") {
+    cleared = true;
+    reasons.push("green: no approval needed");
+  } else if (lane === "yellow" && YELLOW_LEVEL >= YELLOW_AUTO_LEVEL) {
+    cleared = true;
+    reasons.push("yellow: cleared by its autonomy level");
+  } else {
+    const approval = codeOwnerApproval(facts.reviews, facts.headSha, facts.codeOwners);
+    cleared = approval.approved;
+    reasons.push(
+      cleared
+        ? `${lane}: approved on the current head by code owner ${approval.by.join(", ")}`
+        : `${lane}: held, needs a code-owner approval of the current head`,
+    );
+  }
+
+  const labels = [`lane:${lane}`];
+  if (fn !== undefined) labels.push(`fn:${fn}`);
+  return { lane, cleared, reasons, labels, perFile };
+}
+
+// Pure and total: it never throws, and any surprise gives red and not cleared.
+export function computeVerdict(facts: PrFacts): Verdict {
+  try {
+    return judge(facts);
+  } catch (error) {
+    return failClosed(`gate error: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+export function verdictTitle(verdict: Verdict): string {
+  return `${verdict.lane}: ${verdict.cleared ? "cleared" : "held"}`;
+}
+
+function cell(text: string): string {
+  return text.replaceAll("|", "\\|").replaceAll("`", "'").replace(/\s+/g, " ");
+}
+
+const MAX_ROWS = 200;
+
+export function verdictSummary(verdict: Verdict): string {
+  const lines = ["| File | Lane | Rule |", "| --- | --- | --- |"];
+  const sorted = [...verdict.perFile].sort((a, b) => rank(b.lane) - rank(a.lane));
+  for (const f of sorted.slice(0, MAX_ROWS)) {
+    lines.push(`| ${cell(f.path)} | ${f.lane} | ${cell(f.reason)} |`);
+  }
+  if (sorted.length > MAX_ROWS) lines.push("", `${sorted.length - MAX_ROWS} more files not shown.`);
+  lines.push("", ...verdict.reasons.map((r) => `- ${cell(r)}`));
+  return lines.join("\n");
+}
