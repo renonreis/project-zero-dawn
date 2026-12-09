@@ -1,0 +1,23 @@
+# AGENTS.md
+
+Project Zero Dawn is an agent factory. Read `docs/scope/scope.md` before you change anything. It holds the decisions (D1 to D11) and the order of the work.
+
+## Commands
+
+None yet. Slice 1 adds the check, test and format commands here.
+
+## Rules
+
+- **This repo is public.** Never commit secrets, keys, tokens, personal data, or any mention of the engineer's other projects (names, plans, status). Those live in the harness's private registry.
+- **Red paths need a human PR review.** Red is the control surface: the risk policy file, the gate (SOBECK), hooks and `.claude/` settings, `.github/` (workflows, CODEOWNERS, rulesets), bot permissions, and `AGENTS.md`/`CLAUDE.md`. Until the policy file exists, treat those paths as red. Prompts and skills are yellow. Docs and tests are green.
+- **Approvals live only in GitHub** (PR review, rulesets, required checks). Never write approval trailers or approval files.
+- **Always ask the engineer first** before deploying, spending money, deleting data, or using a paid API. Use Claude models only.
+- **Each prompt or skill has three sections:** goal, effort, and done when. "Done when" lists pass/fail checks.
+
+## Conventions
+
+- **Branches:** `zd/<function>/<slug>`. The functions are demeter, poseidon, eleuthia, hephaestus, hades, artemis, apollo, aether and minerva.
+- **Commit trailers:** `Zd-Function`, `Zd-Run`, `Zd-Spec`, `Zd-Lane`, `Zd-Model`. Add them by hand until the commit-msg hook exists.
+- **Function names** (GAIA, SOBECK and the functions) are tracking labels. Never use them as personas in prompts. Use no art or logos from the game.
+- **Language:** repo files are written in English. Replies to the engineer are in PT-BR.
+- **Attribution:** credit only the sources already credited in the scope. Add no new external attribution without the engineer's OK.
