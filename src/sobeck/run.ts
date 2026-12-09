@@ -37,15 +37,21 @@ function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
 }
 
+// success: cleared. action_required: held, waiting for the engineer (it still blocks
+// the merge, as a required check). failure: the gate itself failed.
+type Conclusion = "success" | "action_required" | "failure";
+
 async function writeCheck(
   client: GithubClient,
   repo: string,
   headSha: string,
-  conclusion: "success" | "failure",
+  conclusion: Conclusion,
   title: string,
   summary: string,
+  detailsUrl?: string,
 ): Promise<void> {
   const output = { title, summary: summary.slice(0, 60000) };
+  const details = detailsUrl === undefined ? {} : { details_url: detailsUrl };
   const existing = await client.rest<{ check_runs?: CheckRun[] }>(
     "GET",
     `/repos/${repo}/commits/${headSha}/check-runs?check_name=${CHECK_NAME}`,
@@ -56,6 +62,7 @@ async function writeCheck(
       status: "completed",
       conclusion,
       output,
+      ...details,
     });
   } else {
     await client.rest("POST", `/repos/${repo}/check-runs`, {
@@ -64,6 +71,7 @@ async function writeCheck(
       status: "completed",
       conclusion,
       output,
+      ...details,
     });
   }
 }
@@ -113,9 +121,10 @@ async function judgePull(input: RunInput, pullNumber: number, setHead: (s: strin
     client,
     repo,
     pull.head.sha,
-    verdict.cleared ? "success" : "failure",
+    verdict.cleared ? "success" : "action_required",
     verdictTitle(verdict),
     verdictSummary(verdict),
+    `https://github.com/${repo}/pull/${pull.number}`,
   );
   await syncLabels(client, repo, pull.number, verdict.labels);
 
