@@ -170,7 +170,12 @@ The engineer creates the App under their personal account, with a neutral name (
 
 - Repository permissions: Contents read and write, Pull requests read and write, Metadata read. Nothing else, so no Workflows, Administration, Checks or Actions.
 - No webhook. Installed on `project-zero-dawn` only.
-- The private key goes into the Keychain with `security add-generic-password -s zero-dawn-bot -a <app-id> -w`. With no value after `-w`, `security` prompts for it, so the key never lands in shell history or `ps`. The `.pem` file is then deleted.
+- The private key goes into the Keychain as one line of base64, because the `security` prompt reads only one line. The steps are:
+  1. `base64 -i <key>.pem | pbcopy`
+  2. `security add-generic-password -s zero-dawn-bot -a <app-id> -w`, then paste at the prompt.
+  3. `pbcopy < /dev/null`, then `rm <key>.pem`.
+
+  The key never lands in shell history or `ps`. GAIA decodes it when it needs it.
 
 `src/gaia/github-app.ts` signs the App JWT with `node:crypto` (RS256), exchanges it for an installation token (1 hour, limited to this repo), and hands it to the push and PR steps only. The token is never in the environment of the model, the checks or `doneWhen`. Commits use the bot's identity: `<slug>[bot] <<bot-user-id>+<slug>[bot]@users.noreply.github.com>`.
 
