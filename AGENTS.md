@@ -4,7 +4,9 @@ Project Zero Dawn is an agent factory. Read `docs/scope/scope.md` before you cha
 
 ## Commands
 
-None yet. Slice 1 adds the check, test and format commands here.
+- `npm run check`: Biome check plus `tsc --noEmit`.
+- `npm test`: run the tests with `node --test`.
+- `npm run format`: format the code with Biome, in place.
 
 ## Rules
 
