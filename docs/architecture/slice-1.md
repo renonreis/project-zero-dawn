@@ -151,7 +151,7 @@ The ruleset targets `main` and contains:
 
 - `pull_request`:
   - 0 required approvals in general, with code-owner review required;
-  - stale approvals dismissed on push, and approval of the most recent push required;
+  - stale approvals dismissed on push. "Approval of the most recent push" stays off: it demands an approval even when 0 are required, which blocked the first green PR (#10) on 2026-12-09. SOBECK already requires the approval to be on the head SHA;
   - allowed merge method `rebase`.
 - `required_status_checks`: `sobeck` and `checks`, both from GitHub Actions, strict (the branch must be up to date).
 - `required_linear_history`, `non_fast_forward` (no force push) and `deletion`.

@@ -49,13 +49,15 @@ test("ruleset: only the admin role may bypass, and only through a PR (A9)", () =
   );
 });
 
-test("ruleset: code-owner review on the last push, rebase only", () => {
+test("ruleset: code-owner review, stale approvals dismissed, rebase only", () => {
   const pr = rule("pull_request")?.parameters;
   assert.ok(pr);
   assert.equal(pr.required_approving_review_count, 0);
   assert.equal(pr.require_code_owner_review, true);
   assert.equal(pr.dismiss_stale_reviews_on_push, true);
-  assert.equal(pr.require_last_push_approval, true);
+  // Off: it demands an approval even with 0 required approvals, which blocks every
+  // green PR. Stale approvals are dismissed on push, and SOBECK checks the head SHA.
+  assert.equal(pr.require_last_push_approval, false);
   assert.deepEqual(pr.allowed_merge_methods, ["rebase"]);
 });
 
