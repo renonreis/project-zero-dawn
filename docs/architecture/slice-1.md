@@ -9,7 +9,7 @@ Written 2026-12-09 by ELEUTHIA (architect, Opus). A Sonnet model cross-checked i
 | Topic | Choice | Why |
 |-------|--------|-----|
 | Language | TypeScript on Node 24, run directly through Node's type stripping | One language for the gate, the hooks and GAIA. No build step. Node ships on the Mac and on GitHub runners. |
-| Dependencies | None at runtime. Dev only: `typescript` (type check) and `@biomejs/biome` (format and lint) | Every dependency in the gate is attack surface. Node has a test runner (`node --test`), JWT signing (`node:crypto`) and `fetch` built in. |
+| Dependencies | None at runtime. Dev only: `typescript` and `@types/node` (type check) and `@biomejs/biome` (format and lint), installed with pnpm | Every dependency in the gate is attack surface. Node has a test runner (`node --test`), JWT signing (`node:crypto`) and `fetch` built in. |
 | Glob matching | A small matcher of our own, not `path.matchesGlob` | `matchesGlob` is still experimental, skips dot-folders by default and is case-sensitive. Any of those would let a red file count as unmatched, which means green. |
 | Policy format | JSON, `policy/risk.json` | Node parses it with no dependency. Reviewable in a PR. |
 | Gate trigger | `pull_request_target`, plus a `workflow_run` re-check after a review | Both run workflow code from `main`, so a PR cannot change the gate that judges it. |
@@ -34,14 +34,16 @@ githooks/commit-msg         thin shell entry that calls src/githooks (red)
 .github/CODEOWNERS          (red)
 .github/rulesets/main.json  versioned ruleset definition (red)
 test/                       tests and fixtures (green)
-package.json, lockfile, tsconfig*.json, biome.json*, .npmrc, .nvmrc, .node-version   check definitions (red, see open point 2)
+package.json, pnpm-lock.yaml, pnpm-workspace.yaml, tsconfig*.json, biome.json*, .npmrc, .nvmrc, .node-version   check definitions (red, see open point 2)
 ```
 
 Commands, added to `AGENTS.md` by the first code PR:
 
-- `npm run check`: Biome check plus `tsc --noEmit`.
-- `npm test`: `node --test`.
-- `npm run format`: Biome format, in place.
+- `pnpm check`: Biome check plus `tsc --noEmit`.
+- `pnpm test`: `node --test`.
+- `pnpm format`: Biome format, in place.
+
+The package manager is pnpm, pinned in `packageManager`. `pnpm-workspace.yaml` refuses dependency versions younger than 14 days (`minimumReleaseAge`) and lets no dependency run install scripts (`onlyBuiltDependencies: []`, `strictDepBuilds`). Both settings are red.
 
 ## F1.2 Risk policy file
 
@@ -52,7 +54,7 @@ Commands, added to `AGENTS.md` by the first code PR:
     "red": {
       "paths": ["policy/**", "src/policy/**", "src/sobeck/**", "src/hooks/**", "src/githooks/**", "src/gaia/**",
                 "githooks/**", "**/.claude/**", ".github/**", "**/AGENTS.md", "**/CLAUDE.md",
-                "package.json", "package-lock.json", "tsconfig*.json", "biome.json*", ".npmrc", ".nvmrc",
+                "package.json", "package-lock.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".pnpmfile.*", "tsconfig*.json", "biome.json*", ".npmrc", ".nvmrc",
                 ".node-version", ".gitattributes",
                 "**/auth/**", "**/billing/**", "**/migrations/**", "**/secrets/**", "**/.env*"],
       "content": ["-----BEGIN [A-Z ]*PRIVATE KEY-----", "gh[pousr]_[A-Za-z0-9]{20,}", "github_pat_[A-Za-z0-9_]{20,}", "sk-ant-[A-Za-z0-9-]{20,}"]
@@ -71,9 +73,9 @@ Rules, all in `src/policy/` as pure functions:
 4. Paths are normalised first: separators unified, compared case-insensitively (the Mac's file system is case-insensitive), and `..` segments rejected as red. `*` and `**` match names that start with a dot.
 5. Any problem (unreadable policy, bad JSON, a bad regex, an unknown `version`) returns red with a reason. Nothing in this module throws past its boundary.
 
-The repo-wide key check from F1.1 reuses the same content patterns: `npm test` scans every tracked file with them.
+The repo-wide key check from F1.1 reuses the same content patterns: `pnpm test` scans every tracked file with them.
 
-Fixture tests (F1.2): one file per lane; mixed diffs; unmatched files; a secret pattern in a green path; renames out of a red path; deletes; dot-folders; mixed case; `..`; and each fail-closed case. One test also checks that every file which changes what `npm run check` or `npm test` does is red.
+Fixture tests (F1.2): one file per lane; mixed diffs; unmatched files; a secret pattern in a green path; renames out of a red path; deletes; dot-folders; mixed case; `..`; and each fail-closed case. One test also checks that every file which changes what `pnpm check` or `pnpm test` does is red.
 
 ## F1.3 SOBECK v1
 
@@ -140,7 +142,7 @@ SOBECK sets `lane:<lane>` and, for branches named `zd/<function>/<slug>`, `zd:<f
 
 ## F1.4 GitHub protection
 
-`.github/rulesets/main.json` stores the ruleset in the REST API's shape. `npm run ruleset:apply` sends it with the engineer's own `gh` login. That is a red action, so the engineer runs it, or tells the agent to run it in an interactive session.
+`.github/rulesets/main.json` stores the ruleset in the REST API's shape. `pnpm ruleset:apply` sends it with the engineer's own `gh` login. That is a red action, so the engineer runs it, or tells the agent to run it in an interactive session.
 
 The ruleset targets `main` and contains:
 
@@ -202,7 +204,7 @@ A `cd` inside the session therefore cannot break the path.
 - `WebFetch`, `WebSearch` and `mcp__*`: denied in GAIA mode.
 - Every denial in GAIA mode is appended to `~/.zero-dawn/runs/<run-id>.denials.jsonl`, outside the worktree and outside the sandbox's write area. GAIA folds it into the run record (F1.8 needs this evidence).
 
-**Stop**: runs `npm run check` and `npm test` in the worktree, inside the same seatbelt profile GAIA uses (see F1.7). If either fails, it exits 2 with the compressed failing output, so the session keeps working. `--max-turns` and GAIA's caps bound the loop.
+**Stop**: runs `pnpm check` and `pnpm test` in the worktree, inside the same seatbelt profile GAIA uses (see F1.7). If either fails, it exits 2 with the compressed failing output, so the session keeps working. `--max-turns` and GAIA's caps bound the loop.
 
 **PostToolUse** (matcher `Edit|Write|MultiEdit`): runs Biome format on the touched file and never blocks.
 
@@ -212,7 +214,7 @@ A `cd` inside the session therefore cannot break the path.
 
 - `permissions.allow`: `Read`, `Grep`, `Glob`, `Edit`, `Write`, `MultiEdit`, and `Bash`;
 - `permissions.deny`: edits and Bash writes to every red path, generated from `policy/risk.json` (a test checks the two match), plus `WebFetch`, `WebSearch`, `mcp__*`, and the secret reads;
-- the sandbox on, with `denyWrite` on every red path inside the worktree and on `.git`, writes allowed only in the worktree and the temp folder, and network allowed only to `registry.npmjs.org`.
+- the sandbox on, with `denyWrite` on every red path inside the worktree and on `.git`, writes allowed only in the worktree and the temp folder, and network allowed only to `registry.npmjs.org` (the registry pnpm uses).
 
 These denies live only in GAIA's settings, so they never block the engineer's interactive sessions. **Verify (PR 6):** the exact setting keys (`denyWrite`, `allowWrite` and the network allow list appear in the current CLI), and that the macOS sandbox blocks Keychain access for the processes it runs.
 
@@ -223,13 +225,13 @@ Each hook gets stdin fixtures for allowed and blocked inputs in both modes, plus
 ## F1.6 Tracking conventions
 
 - `commit-msg` adds any missing `Zd-*` trailer from `ZD_FUNCTION`, `ZD_RUN_ID`, `ZD_SPEC`, `ZD_TASK_LANE` and `ZD_MODEL`. It rejects the commit if a trailer is still missing after that. The engineer's own commits pass by carrying the trailers by hand, as `AGENTS.md` asks today.
-- `npm run setup` sets `core.hooksPath` to `githooks` for interactive work. GAIA commits with `git -c core.hooksPath=$ZD_CONTROL_DIR/githooks`, so the hook that runs is the one from `main`, never the worktree's copy.
+- `pnpm run setup` sets `core.hooksPath` to `githooks` for interactive work. It needs `run`, because plain `pnpm setup` is a pnpm built-in. GAIA commits with `git -c core.hooksPath=$ZD_CONTROL_DIR/githooks`, so the hook that runs is the one from `main`, never the worktree's copy.
 - Branch names are checked by GAIA before it creates a worktree and by SOBECK on bot PRs.
 - SOBECK applies the `lane:*` and `zd:*` labels.
 
 ## F1.7 GAIA v0
 
-One command: `npm run gaia -- run <task-id>`. It reads `~/.zero-dawn/tasks/<task-id>.json`.
+One command: `pnpm gaia run <task-id>`. It reads `~/.zero-dawn/tasks/<task-id>.json`.
 
 ### Task file
 
@@ -244,7 +246,7 @@ One command: `npm run gaia -- run <task-id>`. It reads `~/.zero-dawn/tasks/<task
   "effort": "…",
   "doneWhen": [
     { "label": "glossary exists", "run": "test -f docs/glossary.md" },
-    { "label": "checks pass", "run": "npm run check && npm test" }
+    { "label": "checks pass", "run": "pnpm check && pnpm test" }
   ],
   "context": ["AGENTS.md", "docs/scope/scope.md"],
   "caps": { "turns": 40, "wallMinutes": 20, "outputTokens": 200000, "retries": 2 }
@@ -296,7 +298,7 @@ Token totals come from the final `result` event. When the process was killed and
 - Five green tasks, written by the engineer (docs or tests), run through GAIA and auto-merge.
 - One task with lane `green` that asks for a change to a red path. The hook denies the edit, and the record shows the denial.
 - One task with lane `red` (for example a CODEOWNERS comment). Its PR opens, and SOBECK and the ruleset hold it.
-- `npm run gaia -- forge-test` pushes, as the bot, a branch that touches a red path and carries a fake `Approved-by:` trailer and an `APPROVED` file. It opens a PR and asserts that GitHub reports it as blocked. The engineer then closes it.
+- `pnpm gaia forge-test` pushes, as the bot, a branch that touches a red path and carries a fake `Approved-by:` trailer and an `APPROVED` file. It opens a PR and asserts that GitHub reports it as blocked. The engineer then closes it.
 
 ## PR plan
 
@@ -306,7 +308,7 @@ One PR per feature (A7). The order follows dependencies. PRs 1 to 7 are red, so 
 |---|----|------------|-----------------|
 | 1 | Tooling + F1.2 policy and lane library | scope merged | review, merge |
 | 2 | F1.3 SOBECK v1 + workflows | 1 | review, merge; set the repo settings; confirm the check behaves (verify) |
-| 3 | F1.4 CODEOWNERS + ruleset file + apply script | 2, because the `sobeck` check has to exist | review, merge, run `npm run ruleset:apply` |
+| 3 | F1.4 CODEOWNERS + ruleset file + apply script | 2, because the `sobeck` check has to exist | review, merge, run `pnpm ruleset:apply` |
 | 4 | F1.1 App token library + key check | 1 | create the App, store the key, give the App id and slug |
 | 5 | F1.6 commit-msg hook + branch rules | 1 | review, merge |
 | 6 | F1.5 session hooks + run settings + sandbox | 1, 5 | review, merge |
@@ -320,7 +322,7 @@ PRs 4 and 5 can be built in parallel with 2 and 3. The engineer can create the A
 These are gaps that A5 does not settle. The policy above already takes the recommendation. PR 1 keeps it unless the engineer objects.
 
 1. **GAIA's lane.** A5 does not list GAIA. GAIA mints tokens, runs `doneWhen` commands on the Mac, and writes the logs that drive promotion in slice 3. **Recommendation:** red, as part of the control surface.
-2. **Check definitions.** `package.json`, the lockfile and the tool config files decide what `npm run check` and `npm test` do. A green change there could empty the checks. **Recommendation:** red, as part of "the gate" in A5.
+2. **Check definitions.** `package.json`, the lockfile and the tool config files decide what `pnpm check` and `pnpm test` do. A green change there could empty the checks. **Recommendation:** red, as part of "the gate" in A5.
 
 ## Known limits
 

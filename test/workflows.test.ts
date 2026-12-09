@@ -44,7 +44,7 @@ test("workflows: the gate runs from the default branch, only for PRs into it, wi
     sobeck.text,
     /github\.event\.pull_request\.base\.ref == github\.event\.repository\.default_branch/,
   );
-  assert.doesNotMatch(sobeck.text, /npm (ci|install|i)\b/);
+  assert.doesNotMatch(sobeck.text, /\b(npm|pnpm|yarn) (ci|install|i|add)\b/);
 });
 
 test("workflows: the review relay has no permissions", () => {
