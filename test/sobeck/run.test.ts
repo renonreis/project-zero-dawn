@@ -55,7 +55,7 @@ test("run: a green PR gets a success check and auto-merge", async () => {
   assert.equal(find(calls, "disablePullRequestAutoMerge").length, 0);
 });
 
-test("run: a red PR gets a failure check, auto-merge off, stale lane label removed", async () => {
+test("run: a red PR gets an action_required check, auto-merge off, stale lane label removed", async () => {
   const { client, calls } = fakeClient(
     routes([file("src/sobeck/run.ts")], {
       [`GET /repos/${REPO}/issues/7/labels`]: [{ name: "lane:green" }, { name: "zd:apollo" }],
@@ -71,7 +71,8 @@ test("run: a red PR gets a failure check, auto-merge off, stale lane label remov
   });
   assert.equal(code, 0);
   const [check] = find(calls, "POST", `/repos/${REPO}/check-runs`);
-  assert.equal(body<{ conclusion: string }>(check).conclusion, "failure");
+  assert.equal(body<{ conclusion: string }>(check).conclusion, "action_required");
+  assert.equal(body<{ details_url: string }>(check).details_url, "https://github.com/o/r/pull/7");
   assert.equal(find(calls, "disablePullRequestAutoMerge").length, 1);
   assert.equal(find(calls, "enablePullRequestAutoMerge").length, 0);
   assert.equal(find(calls, "DELETE", `/repos/${REPO}/issues/7/labels/lane%3Agreen`).length, 1);

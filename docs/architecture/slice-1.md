@@ -94,7 +94,7 @@ The job's `GITHUB_TOKEN` has `contents: write` (needed to enable auto-merge), `p
 
 ### The `sobeck` check
 
-SOBECK keeps exactly one check run named `sobeck` per head SHA, through the Checks API. It creates the run on the first evaluation and updates it by id on every re-check. The required check is this run, not the job. A final step with `if: always()` marks the run as failed when the gate errors, so a crash fails closed. **Verify (PR 2):** that GitHub resolves the required check from this single updated run.
+SOBECK keeps exactly one check run named `sobeck` per head SHA, through the Checks API. It creates the run on the first evaluation and updates it by id on every re-check. The required check is this run, not the job. A held PR gets the conclusion `action_required`, which still blocks a required check but reads as "waiting for the engineer". A gate error gets `failure`, so a crash fails closed. **Verify (PR 2):** that GitHub resolves the required check from this single updated run.
 
 ### Verdict
 
