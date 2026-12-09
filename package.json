@@ -10,7 +10,8 @@
   "scripts": {
     "check": "biome check . && tsc --noEmit",
     "test": "node --test \"test/**/*.test.ts\"",
-    "format": "biome format --write ."
+    "format": "biome format --write .",
+    "ruleset:apply": "node src/ruleset/apply.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.7",

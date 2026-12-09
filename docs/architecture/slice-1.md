@@ -52,7 +52,7 @@ The package manager is pnpm, pinned in `packageManager`. `pnpm-workspace.yaml` r
   "version": 1,
   "lanes": {
     "red": {
-      "paths": ["policy/**", "src/policy/**", "src/sobeck/**", "src/hooks/**", "src/githooks/**", "src/gaia/**",
+      "paths": ["policy/**", "src/policy/**", "src/sobeck/**", "src/hooks/**", "src/githooks/**", "src/gaia/**", "src/ruleset/**",
                 "githooks/**", "**/.claude/**", ".github/**", "**/AGENTS.md", "**/CLAUDE.md",
                 "package.json", "package-lock.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".pnpmfile.*", "tsconfig*.json", "biome.json*", ".npmrc", ".nvmrc",
                 ".node-version", ".gitattributes",
