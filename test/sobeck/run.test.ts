@@ -101,6 +101,49 @@ test("run: an existing sobeck check run is updated, not duplicated", async () =>
   assert.equal(find(calls, "POST", `/repos/${REPO}/check-runs`).length, 0);
 });
 
+test("run: a green PR that is already clean is merged directly, pinned to the head", async () => {
+  const { client, calls } = fakeClient(
+    routes([file("docs/a.md")], {
+      "GRAPHQL enablePullRequestAutoMerge": () => {
+        throw new Error("graphql: Pull request Pull request is in clean status");
+      },
+    }),
+  );
+  const code = await run({
+    client,
+    repo: REPO,
+    eventName: "workflow_run",
+    payload: prEvent,
+    policy: realPolicy,
+    codeOwnersText: undefined,
+  });
+  assert.equal(code, 0);
+  const [merge] = find(calls, "PUT", `/repos/${REPO}/pulls/7/merge`);
+  assert.deepEqual(body<{ merge_method: string; sha: string }>(merge), {
+    merge_method: "rebase",
+    sha: HEAD,
+  });
+});
+
+test("run: a held PR is never merged, even when GitHub says clean", async () => {
+  const { client, calls } = fakeClient(
+    routes([file("src/sobeck/run.ts")], {
+      "GRAPHQL disablePullRequestAutoMerge": () => {
+        throw new Error("Pull request is in clean status");
+      },
+    }),
+  );
+  await run({
+    client,
+    repo: REPO,
+    eventName: "workflow_run",
+    payload: prEvent,
+    policy: realPolicy,
+    codeOwnersText: undefined,
+  });
+  assert.equal(find(calls, "PUT").length, 0);
+});
+
 test("run: a failure to enable auto-merge does not change the check", async () => {
   const { client, calls } = fakeClient(
     routes([file("docs/a.md")], {

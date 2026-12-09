@@ -135,7 +135,21 @@ async function judgePull(input: RunInput, pullNumber: number, setHead: (s: strin
     const message = error instanceof Error ? error.message : String(error);
     // Turning auto-merge off when it was never on is fine. Failing to turn it on is
     // only a warning: the check stays as the verdict says.
-    if (autoMerge) log(`warning: could not enable auto-merge: ${message}`);
+    if (autoMerge && /clean status/i.test(message)) {
+      // Every requirement already passed (this check was the last one), and GitHub
+      // only enables auto-merge while something is still pending. Merge now, pinned
+      // to the judged head: if the head moved, GitHub refuses and the next run judges
+      // the new head. The ruleset still applies; github-actions is no bypass actor.
+      try {
+        await client.rest("PUT", `/repos/${repo}/pulls/${pull.number}/merge`, {
+          merge_method: "rebase",
+          sha: pull.head.sha,
+        });
+        log(`merged PR #${pull.number} (rebase): already clean`);
+      } catch (mergeError) {
+        log(`warning: could not merge a clean green PR: ${String(mergeError)}`);
+      }
+    } else if (autoMerge) log(`warning: could not enable auto-merge: ${message}`);
     else log(`note: could not disable auto-merge (probably not enabled): ${message}`);
   }
 }
