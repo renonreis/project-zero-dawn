@@ -94,7 +94,7 @@ The job's `GITHUB_TOKEN` has `contents: write` (needed to enable auto-merge), `p
 
 ### The `sobeck` check
 
-SOBECK keeps exactly one check run named `sobeck` per head SHA, through the Checks API. It creates the run on the first evaluation and updates it by id on every re-check. The required check is this run, not the job. A held PR gets the conclusion `action_required`, which still blocks a required check but reads as "waiting for the engineer". A gate error gets `failure`, so a crash fails closed. **Verify (PR 2):** that GitHub resolves the required check from this single updated run.
+SOBECK keeps exactly one check run named `sobeck` per head SHA, through the Checks API. It creates the run on the first evaluation and updates it by id on every re-check. The required check is this run, not the job. A held PR gets the conclusion `action_required`, which still blocks a required check but reads as "waiting for the engineer". A gate error gets `failure`, so a crash fails closed. **Confirmed live (2026-12-09, PRs #7 to #11):** GitHub resolves the required check from this single updated run. On #8, an approval moved it from held to "red: cleared" in place, and the PR became mergeable.
 
 ### Verdict
 
@@ -157,7 +157,13 @@ The ruleset targets `main` and contains:
 - `required_linear_history`, `non_fast_forward` (no force push) and `deletion`.
 - Bypass actors: the repository admin role (`RepositoryRole`, id 5), mode `pull_request` (A9). The engineer is the repo's only admin. The App has no role, so it is not covered. A personal-account repo cannot name a single user as a bypass actor.
 
-**Verify (PR 3):** with 0 required approvals, a PR that touches a CODEOWNERS path still needs a code-owner review. The forgery test in F1.8 proves it on the live repo.
+**Confirmed live (2026-12-09):**
+
+- The `RepositoryRole` bypass in `pull_request` mode is accepted. GitHub reports `current_user_can_bypass: pull_requests_only` for the engineer.
+- With 0 required approvals, a PR that touches a CODEOWNERS path requests the code owner and stays blocked until approved (#8, #11).
+- `require_last_push_approval` must stay off. With it on, the first green PR (#10) stayed blocked after SOBECK cleared it.
+
+The forgery test in F1.8 still has to run against the live repo.
 
 `CODEOWNERS` assigns every red path in the policy to the engineer. A test checks that each red path glob in `policy/risk.json` has a matching CODEOWNERS line, so the two files cannot drift apart. Content-pattern red has no CODEOWNERS line, because CODEOWNERS only sees paths. SOBECK's verdict holds those PRs.
 
