@@ -15,7 +15,7 @@ Written 2026-12-09 by DEMETER (scope). Fresh start: an earlier attempt was delib
 | 5 | Second repo | A second repo runs on the factory | N2 → N3 | Not started |
 | 6 | Self-planned backlog | Agent proposes and orders its own backlog | N4 | Not started |
 
-Current level: none (nothing built yet). Open questions: 2 (see [Open questions](#open-questions)).
+Current level: none (nothing built yet). Open questions: none.
 
 ## Vocabulary
 
@@ -95,6 +95,8 @@ They never appear as personas in prompts. No art or logos from the game.
 | A6 | When does a lane move up a level? | **After 20 agent PRs at the current level with 0 reverts and 0 escaped-bug fixes within 14 days.** Any revert or escape drops the lane one level at once. | Computed by code from run logs and GitHub (slice 3). A promotion takes effect through a red PR the engineer merges. |
 | A7 | How should slices be delivered? | **One PR per feature** | Small PRs. Most of them are red, so the engineer reviews them. A slice is done when all its PRs are merged. |
 | A8 | Which repo comes second? | **Chosen.** The name is kept out of this public repo (see [Project registry](#project-registry)). | Slice 5 targets a repo with real yellow and red areas. |
+| A9 | GitHub does not let anyone approve their own PR. How do the engineer's own red PRs merge? | **The engineer is the only bypass actor on the `main` ruleset, in pull-request-only mode.** | No direct pushes, ever. Every bypass happens on a PR and leaves a trace. The bot is never a bypass actor (F1.4). |
+| A10 | Who owns the GitHub App, and what is it called? | **The engineer's personal account owns it, under a neutral name.** | The engineer creates the App (F1.1). The name uses no names from the game and must be unique on GitHub. |
 
 ## Slices
 
@@ -129,7 +131,7 @@ Bootstrap note: almost every feature in this slice touches the control surface, 
 **F1.4 Ruleset, required checks, CODEOWNERS**
 - [ ] The `main` ruleset requires a PR, requires SOBECK and the repo's checks, and blocks force-push and deletion.
 - [ ] CODEOWNERS assigns every red path to the engineer, and the ruleset requires code-owner review.
-- [ ] The bot is not a bypass actor.
+- [ ] The bot is not a bypass actor. The engineer is the only bypass actor, in pull-request-only mode (A9).
 - [ ] The ruleset definition is versioned in the repo (red), so changes to it are reviewable.
 - [ ] Forgery test: a bot PR that touches a red path and carries a fake approval trailer, or an approval written in a file, still cannot merge.
 
@@ -273,5 +275,4 @@ Which projects the factory runs on, their status, and follow-ups about them stay
 
 ## Open questions
 
-1. **Engineer's own red PRs.** GitHub does not let anyone approve their own PR, so a red PR the engineer opens can merge only if the engineer is a ruleset bypass actor. Recommended: bypass for the engineer only, limited to merging through a PR (never direct pushes), so every bypass leaves a trace.
-2. **GitHub App name and owner.** The engineer creates the App (F1.1). Recommended: owned by the personal account, with a neutral name; the name must be unique on GitHub.
+None. Questions 1 and 2 were answered as A9 and A10.
