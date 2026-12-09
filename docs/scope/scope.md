@@ -8,14 +8,14 @@ Written 2026-12-09 by DEMETER (scope). Fresh start: an earlier attempt was delib
 
 | # | Slice | Outcome | Autonomy | Status |
 |---|-------|---------|----------|--------|
-| 1 | Pilot pipeline | The factory gates its own repo: bot identity, ruleset, SOBECK, hooks, green auto-merge | N2 (green) | Not started |
+| 1 | Pilot pipeline | The factory gates its own repo: bot identity, ruleset, SOBECK, hooks, green auto-merge | N2 (green) | In progress: F1.1 to F1.4 done (2026-12-09) |
 | 2 | Deterministic task flow | One task goes from spec to merged PR through code-driven stages | N2 | Not started |
 | 3 | Measure and run unattended | Metrics, promotion engine, eval suite, capped night loop | N2 | Not started |
 | 4 | Yellow lane | Cross-model review gate; yellow auto-merges once promoted | N3 (yellow) | Not started |
 | 5 | Second repo | A second repo runs on the factory | N2 → N3 | Not started |
 | 6 | Self-planned backlog | Agent proposes and orders its own backlog | N4 | Not started |
 
-Current level: none (nothing built yet). Open questions: none.
+Current level: N1 on `project-zero-dawn`. SOBECK gates every PR and the `Main` ruleset requires it; green auto-merge is wired but not yet proven by a pilot run. Open questions: none.
 
 ## Vocabulary
 
