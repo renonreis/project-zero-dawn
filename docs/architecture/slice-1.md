@@ -192,7 +192,7 @@ The engineer creates the App under their personal account, with a neutral name (
 ### Two modes
 
 - **GAIA mode.** GAIA starts `claude -p` with `ZD_RUN_ID`, `ZD_TASK_LANE` and `ZD_CONTROL_DIR` set, and passes its own run settings file with `--settings`. The model cannot change its parent's environment. Violations are denied.
-- **Interactive mode.** The engineer is at the keyboard. `.claude/settings.json` registers the same hooks. Edits to red paths ask for permission instead of being denied, so the engineer's own Claude sessions can still work on the control surface. Risky commands are still denied. The engineer can always edit any file in their own editor.
+- **Interactive mode.** The engineer is at the keyboard. `.claude/settings.json` registers the same hooks, but they only deny reads of secret paths. Everything else passes, because the engineer reviews every PR and an agent working with them edits red files all the time. A hook that crashes passes in this mode, so it can never lock the engineer out of their session.
 
 ### Hook entry points
 
@@ -226,6 +226,14 @@ A `cd` inside the session therefore cannot break the path.
 - the sandbox on, with `denyWrite` on every red path inside the worktree and on `.git`, writes allowed only in the worktree and the temp folder, and network allowed only to `registry.npmjs.org` (the registry pnpm uses).
 
 These denies live only in GAIA's settings, so they never block the engineer's interactive sessions. **Verify (PR 6):** the exact setting keys (`denyWrite`, `allowWrite` and the network allow list appear in the current CLI), and that the macOS sandbox blocks Keychain access for the processes it runs.
+
+**Confirmed in the Claude Code docs (2026-12-09), and the design choices they caused:**
+
+- Hooks reload when a settings file changes mid-session. That is why GAIA denies edits to `.claude/**` both as a permission rule and as a sandbox `denyWrite`.
+- A hook exit code other than 0 or 2 lets the tool call through. That is why every handler catches its own errors and exits 2 in GAIA mode.
+- The sandbox covers Bash and its child processes only. Hooks run outside it. The Stop hook therefore runs `pnpm check` and `pnpm test` unsandboxed, and F1.7 wraps those commands in the seatbelt profile.
+- `--settings` merges lists with the project settings. The run settings hold permissions and the sandbox only, and the hooks come from `.claude/settings.json`. Whether hook arrays merge is not documented, so they are kept in one file.
+- Path edits denied to every GAIA task, even red ones, are the gate, the hooks, the settings and the check definitions (`src/gaia/run-settings.json`). Other red files, such as `AGENTS.md` or an `auth/` folder, stay open to tasks whose lane is red, through the hook's lane check.
 
 ### Tests
 

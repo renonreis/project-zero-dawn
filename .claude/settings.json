@@ -1,0 +1,36 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${ZD_CONTROL_DIR:-$CLAUDE_PROJECT_DIR}/src/hooks/pre-tool-use.ts\""
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${ZD_CONTROL_DIR:-$CLAUDE_PROJECT_DIR}/src/hooks/post-tool-use.ts\""
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${ZD_CONTROL_DIR:-$CLAUDE_PROJECT_DIR}/src/hooks/stop.ts\""
+          }
+        ]
+      }
+    ]
+  }
+}
