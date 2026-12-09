@@ -235,7 +235,7 @@ Each hook gets stdin fixtures for allowed and blocked inputs in both modes, plus
 
 - `commit-msg` adds any missing `Zd-*` trailer from `ZD_FUNCTION`, `ZD_RUN_ID`, `ZD_SPEC`, `ZD_TASK_LANE` and `ZD_MODEL`. It rejects the commit if a trailer is still missing after that. The engineer's own commits pass by carrying the trailers by hand, as `AGENTS.md` asks today.
 - `pnpm run setup` sets `core.hooksPath` to `githooks` for interactive work. It needs `run`, because plain `pnpm setup` is a pnpm built-in. GAIA commits with `git -c core.hooksPath=$ZD_CONTROL_DIR/githooks`, so the hook that runs is the one from `main`, never the worktree's copy.
-- Branch names are checked by GAIA before it creates a worktree and by SOBECK on bot PRs.
+- Branch names are checked by GAIA before it creates a worktree, by the `pre-push` hook (a push made as the bot may only update `zd/<function>/<slug>` branches, never `main` or tags), and by SOBECK on bot PRs.
 - SOBECK applies the `lane:*` and `zd:*` labels.
 
 ## F1.7 GAIA v0

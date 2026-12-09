@@ -1,0 +1,4 @@
+#!/bin/sh
+# Runs the hook from the checkout this file lives in (GAIA points core.hooksPath
+# at a pinned copy of main, never at the run worktree).
+exec node "$(dirname "$0")/../src/githooks/pre-push.ts" "$@"

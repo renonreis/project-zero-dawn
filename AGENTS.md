@@ -5,6 +5,7 @@ Project Zero Dawn is an agent factory. Read `docs/scope/scope.md` before you cha
 ## Commands
 
 - `pnpm install`: install the dev dependencies. Use pnpm, never npm or yarn.
+- `pnpm run setup`: turn on the git hooks in `githooks/` (commit-msg adds and checks the `Zd-*` trailers; pre-push keeps the bot on `zd/<function>/<slug>` branches).
 - `pnpm check`: Biome check plus `tsc --noEmit`.
 - `pnpm test`: run the tests with `node --test`.
 - `pnpm format`: format the code with Biome, in place.
@@ -22,7 +23,7 @@ Project Zero Dawn is an agent factory. Read `docs/scope/scope.md` before you cha
 ## Conventions
 
 - **Branches:** `zd/<function>/<slug>`. The functions are demeter, poseidon, eleuthia, hephaestus, hades, artemis, apollo, aether and minerva.
-- **Commit trailers:** `Zd-Function`, `Zd-Run`, `Zd-Spec`, `Zd-Lane`, `Zd-Model`. Add them by hand until the commit-msg hook exists.
+- **Commit trailers:** `Zd-Function`, `Zd-Run`, `Zd-Spec`, `Zd-Lane`, `Zd-Model`. The commit-msg hook fills them from `ZD_FUNCTION`, `ZD_RUN_ID`, `ZD_SPEC`, `ZD_TASK_LANE` and `ZD_MODEL`, or you write them by hand, and it rejects a commit that lacks one.
 - **Function names** (GAIA, SOBECK and the functions) are tracking labels. Never use them as personas in prompts. Use no art or logos from the game.
 - **Language:** repo files are written in English. Replies to the engineer are in PT-BR.
 - **Attribution:** credit only the sources already credited in the scope. Add no new external attribution without the engineer's OK.
