@@ -228,8 +228,8 @@ test("verdict: green at N1 from the file alone is held too", () => {
   assert.match(v.reasons.join("\n"), /green at N1 \(file level\)/);
 });
 
-test("verdict: yellow is held at N2, and at N3 while YELLOW_AUTO_ENABLED is off", () => {
-  assert.equal(YELLOW_AUTO_ENABLED, false);
+test("verdict: yellow without a review status is held at every level, even with the switch on", () => {
+  assert.equal(YELLOW_AUTO_ENABLED, true);
   for (const yellow of [1, 2, 3]) {
     const v = computeVerdict(facts({ files: [file("prompts/x.md")], levels: levels(2, yellow) }));
     assert.equal(v.lane, "yellow");

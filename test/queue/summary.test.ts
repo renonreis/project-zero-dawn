@@ -22,6 +22,24 @@ const night = {
     { task: "a", outcome: "pr_opened", outputTokens: 120, startedAt: "x" },
     { task: "b", outcome: "cap_reached", outputTokens: 80, startedAt: "y" },
   ],
+  prWork: [
+    {
+      pr: 31,
+      head: "a".repeat(40),
+      kind: "review" as const,
+      outcome: "success",
+      outputTokens: 40,
+      startedAt: "z",
+    },
+    {
+      pr: 32,
+      head: "b".repeat(40),
+      kind: "eval" as const,
+      outcome: "failure",
+      outputTokens: 5,
+      startedAt: "z",
+    },
+  ],
   outputTokens: 200,
 };
 
@@ -60,12 +78,15 @@ test("summary: the PT-BR heading and every section", () => {
   assert.match(text, /- a: pr_opened, 120 output tokens/);
   assert.match(text, /Output tokens: 200\./);
   assert.match(text, /Stop reason: token_cap/);
+  assert.match(text, /## Reviews and evals of open PRs/);
+  assert.match(text, /pull\/31\) review: success, 40 output tokens/);
+  assert.match(text, /pull\/32\) eval: failure, 5 output tokens/);
 });
 
 test("summary: empty sections and unreadable GitHub reads are said plainly", () => {
   const text = renderSummary({
     repo: REPO,
-    night: { ...night, runs: [], outputTokens: 0, stopReason: "no_ready_task" },
+    night: { ...night, runs: [], prWork: [], outputTokens: 0, stopReason: "no_ready_task" },
     mergedByActions: "HTTP 500",
     openBotPrs: [],
     states: [],
@@ -74,6 +95,7 @@ test("summary: empty sections and unreadable GitHub reads are said plainly", () 
   });
   assert.match(text, /Could not read: HTTP 500/);
   assert.match(text, /No run started\./);
+  assert.match(text, /## Reviews and evals of open PRs\nNone\./);
   assert.match(text, /Nothing is queued\./);
   assert.equal(summaryFile("2026-12-11"), "morning-2026-12-11.md");
 });
@@ -81,7 +103,7 @@ test("summary: empty sections and unreadable GitHub reads are said plainly", () 
 test("summary: PRs SOBECK cleared are listed as merging by themselves, not as waiting", () => {
   const text = renderSummary({
     repo: REPO,
-    night: { ...night, runs: [], outputTokens: 0, stopReason: "no_ready_task" },
+    night: { ...night, runs: [], prWork: [], outputTokens: 0, stopReason: "no_ready_task" },
     mergedByActions: [],
     openBotPrs: [pr(20, "green one"), pr(21, "red one"), pr(22, "no verdict")],
     verdicts: new Map([

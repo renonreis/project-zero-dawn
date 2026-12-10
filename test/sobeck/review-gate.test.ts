@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { fileLevel } from "../../src/policy/levels.ts";
 import { readBotStatus } from "../../src/sobeck/bot-status.ts";
+import { YELLOW_AUTO_ENABLED } from "../../src/sobeck/config.ts";
 import { readEvalStatus } from "../../src/sobeck/eval-gate.ts";
 import { reviewGateHolds } from "../../src/sobeck/review-gate.ts";
 import { computeVerdict, type PrFacts } from "../../src/sobeck/verdict.ts";
+import { realLevels } from "../helpers.ts";
 import {
   BOT,
   botCommit,
@@ -113,10 +116,28 @@ test("yellow: clears without approval only when all six conditions hold", () => 
   assert.match(v.reasons.join("\n"), /yellow: cleared by its autonomy level and the review gate/);
 });
 
-test("yellow: the real switch is off, so it is held", () => {
+test("yellow: the real switch is on, so N3 with passing reviews clears", () => {
+  assert.equal(YELLOW_AUTO_ENABLED, true);
   const v = computeVerdict(yellowFacts());
+  assert.equal(v.cleared, true);
+});
+
+test("yellow: policy/levels.json says yellow N2, so nothing auto-clears yet", () => {
+  assert.equal(fileLevel(realLevels, "renonreis/project-zero-dawn", "yellow"), 2);
+});
+
+test("yellow: at N2 (the level in policy/levels.json) passing reviews do not clear it", () => {
+  const v = computeVerdict(yellowFacts({ levels: { green: 2, yellow: 2, reasons: [] } }));
+  assert.equal(v.lane, "yellow");
   assert.equal(v.cleared, false);
-  assert.match(v.reasons.join("\n"), /automatic clearing is switched off/);
+  assert.match(v.reasons.join("\n"), /yellow at N2/);
+  const approved = computeVerdict(
+    yellowFacts({
+      levels: { green: 2, yellow: 2, reasons: [] },
+      reviews: [review(OWNER, "APPROVED")],
+    }),
+  );
+  assert.equal(approved.cleared, true);
 });
 
 test("yellow: each missing condition holds it, with its reason", () => {
@@ -200,7 +221,10 @@ test("yellow: an approval clears even with a failing review, and the verdict lis
   }
   // An approval of an older head does not count.
   const stale = computeVerdict(
-    yellowFacts({ reviews: [review(OWNER, "APPROVED", "d".repeat(40))] }),
+    yellowFacts({
+      reviewStatuses: { "review/opus": ok(BOT, "failure") },
+      reviews: [review(OWNER, "APPROVED", "d".repeat(40))],
+    }),
   );
   assert.equal(stale.cleared, false);
 });

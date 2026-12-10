@@ -1624,3 +1624,77 @@ test("routing: a missing or invalid file stops the run with error before any ses
     }
   }
 });
+
+// ---- F4.1: the run reviews its own yellow PR ----
+
+const spyReview = () => {
+  const calls: { pr: number; maxOutputTokens: number; maxWallMs: number }[] = [];
+  const reviewPr: NonNullable<Deps["reviewPr"]> = async (a) => {
+    calls.push(a);
+    return { outputTokens: 11, usageLimit: false, states: ["review/opus: success"], errors: [] };
+  };
+  return { calls, reviewPr };
+};
+
+test("flow run: a green PR is not reviewed by its run", async () => {
+  const f = flowFake();
+  const spy = spyReview();
+  f.deps.reviewPr = spy.reviewPr;
+  assert.equal(await runFlow(mkTask(), PATHS, f.deps), "pr_opened");
+  assert.equal(spy.calls.length, 0);
+  assert.equal(finalOf(f)?.review, undefined);
+});
+
+// The flow can only plan files under src/, which are never yellow here, so the PR's
+// diff (the `origin/main...HEAD` read) is faked as a change to a prompt.
+const yellowFlow = () => {
+  const f = flowFake();
+  const exec = f.deps.exec;
+  f.deps.exec = (cmd, args, o) =>
+    cmd === "git" && args.includes("origin/main...HEAD") && args.includes("--name-status")
+      ? { status: 0, stdout: "M\0prompts/stages/develop.md\0", stderr: "" }
+      : exec(cmd, args, o);
+  return f;
+};
+
+test("flow run: a yellow PR is reviewed in the same run, within the caps left, and the tokens count", async () => {
+  const f = yellowFlow();
+  const spy = spyReview();
+  f.deps.reviewPr = spy.reviewPr;
+  const outcome = await runFlow(mkTask(), PATHS, f.deps);
+  assert.equal(outcome, "pr_opened", String(finalOf(f)?.detail));
+  assert.equal(spy.calls.length, 1);
+  assert.equal(spy.calls[0]?.pr, 9);
+  const task = mkTask();
+  const used = ((finalOf(f)?.tokens ?? {}) as { output: number }).output;
+  assert.equal(spy.calls[0]?.maxOutputTokens, task.caps.outputTokens - (used - 11));
+  assert.ok((spy.calls[0]?.maxWallMs ?? 0) > 0);
+  assert.match(String(finalOf(f)?.review), /review of #9: review\/opus: success/);
+});
+
+test("flow run: a review that throws or hits the usage limit leaves pr_opened", async () => {
+  for (const reviewPr of [
+    async () => {
+      throw new Error("boom");
+    },
+    async () => ({ outputTokens: 0, usageLimit: true, states: [], errors: ["usage limit"] }),
+  ]) {
+    const f = yellowFlow();
+    f.deps.reviewPr = reviewPr;
+    assert.equal(await runFlow(mkTask(), PATHS, f.deps), "pr_opened");
+    assert.equal(finalOf(f)?.outcome, "pr_opened");
+    assert.ok(finalOf(f)?.review);
+  }
+});
+
+test("dry run: no PR is opened and no review is asked for", async () => {
+  const f = yellowFlow();
+  const spy = spyReview();
+  f.deps.reviewPr = spy.reviewPr;
+  await runFlow(mkTask(), PATHS, f.deps, {
+    dryRun: true,
+    kind: "eval",
+    baseRef: "a".repeat(40),
+  }).catch(() => {});
+  assert.equal(spy.calls.length, 0);
+});
