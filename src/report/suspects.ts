@@ -2,10 +2,11 @@
 //
 // A strong signal (a revert, a labelled escape, a main-break) demotes a lane. A suspect only
 // blocks promotion of its lane, until a code owner labels the suspected PR `not-escape`
-// (dismiss) or `escaped-bug` (confirm; SOBECK then demotes). Three signals, all about agent
+// (dismiss) or `escaped-bug` (confirm; SOBECK then demotes). Four signals, all about agent
 // PRs: rework (a later commit changed lines the PR wrote), criterion (a later commit changed
 // an acceptance-criterion line of the PR's spec) and eval (a suite run on main regressed
-// and one agent PR is the only one that touched the eval paths since the baseline).
+// and one agent PR is the only one that touched the eval paths since the baseline) and
+// diagnosis (MINERVA named a commit of main as the cause of a failed run).
 
 import { parseTrailers } from "../githooks/tracking.ts";
 import { type Glob, matchGlob } from "../policy/glob.ts";
@@ -13,7 +14,7 @@ import { BOT_LOGIN } from "../sobeck/config.ts";
 import { type LabelEvent, ownerLabelledAt } from "../sobeck/demotion.ts";
 import { isAgentPr, laneOf, type PrFact, type ReportLane } from "./facts.ts";
 
-export type SuspectKind = "rework" | "criterion" | "eval";
+export type SuspectKind = "rework" | "criterion" | "eval" | "diagnosis";
 
 export type Suspect = {
   pr: number;
@@ -294,6 +295,34 @@ export function evalSuspect(
       at: suite.at,
     },
   };
+}
+
+// ---- diagnosis ----
+
+// Final run records older than this are not read for a named cause.
+export const DIAGNOSIS_DAYS = 30;
+
+export type NamedCause = { sha: string; at: string; task: string };
+
+// The commits that MINERVA named in final run records of the last DIAGNOSIS_DAYS days, earliest
+// first. Eval-kind records and anything not a full hex sha are ignored: the sha goes to GitHub.
+export function namedCauses(records: unknown[], now: Date): NamedCause[] {
+  const out: NamedCause[] = [];
+  for (const r of records) {
+    if (typeof r !== "object" || r === null) continue;
+    const rec = r as Record<string, unknown>;
+    if (rec.phase !== "final" || rec.kind === "eval") continue;
+    const sha = (rec.diagnosis as { causeCommit?: unknown } | null | undefined)?.causeCommit;
+    if (typeof sha !== "string" || !HEX40.test(sha) || typeof rec.startedAt !== "string") continue;
+    const t = Date.parse(rec.startedAt);
+    if (Number.isNaN(t) || now.getTime() - t > DIAGNOSIS_DAYS * DAY_MS) continue;
+    out.push({
+      sha,
+      at: rec.startedAt,
+      task: typeof rec.task === "string" ? rec.task.slice(0, 80) : "unknown",
+    });
+  }
+  return out.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 
 // ---- resolution ----
