@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { EVAL_CONTEXT } from "../../src/gaia/eval.ts";
 import {
   breakMentions,
+  MOVED_RETRY_MS,
   marker,
   type ReviewDeps,
   type ReviewerResult,
@@ -230,6 +231,7 @@ type Opts = {
   headAfter?: string;
   spec?: string;
   fetched?: string;
+  fetchedFirst?: string; // only the first fetch sees this head (a push still landing)
   specTrailer?: string;
   files?: number;
 };
@@ -251,6 +253,8 @@ function fake(opts: Opts = {}) {
   const logs: Record<string, unknown>[] = [];
   const sessions: { args: string[]; env: NodeJS.ProcessEnv; cwd: string }[] = [];
   let gets = 0;
+  let fetches = 0;
+  const sleeps: number[] = [];
   const read = fakeClient({
     [`GET /repos/${REPO}/pulls/5`]: () => ({
       state: "open",
@@ -271,7 +275,10 @@ function fake(opts: Opts = {}) {
     const line = args.join(" ");
     calls.push({ cmd, line, cwd: o?.cwd });
     const ok = (stdout = "") => ({ status: 0, stdout, stderr: "" });
-    if (cmd === "git" && line === "rev-parse FETCH_HEAD") return ok(`${opts.fetched ?? HEAD}\n`);
+    if (cmd === "git" && line === "rev-parse FETCH_HEAD") {
+      const first = fetches++ === 0 && opts.fetchedFirst !== undefined;
+      return ok(`${first ? opts.fetchedFirst : (opts.fetched ?? HEAD)}\n`);
+    }
     if (cmd === "git" && line === "rev-parse HEAD") return ok(`${"d".repeat(40)}\n`);
     if (cmd === "git" && line.startsWith("diff --raw")) return ok(opts.raw ?? "");
     if (cmd === "git" && line.startsWith("diff --name-status"))
@@ -319,6 +326,9 @@ function fake(opts: Opts = {}) {
   };
   const deps: ReviewDeps = {
     flow,
+    sleep: async (ms) => {
+      sleeps.push(ms);
+    },
     reader: read.client,
     github: async () => ({
       client: write.client,
@@ -351,6 +361,7 @@ function fake(opts: Opts = {}) {
     commentCalls,
     write,
     revokes: () => revokes,
+    sleeps,
   };
 }
 
@@ -592,23 +603,47 @@ test("review: the outcome reports the output tokens and a usage limit", async ()
   assert.equal(limited.usageLimit, true);
 });
 
-test("review: a caller's lower token cap ends the session with a failure status", async () => {
+test("review: the caller's budget running out posts no status, so a later run reviews it", async () => {
   const f = fake();
   const out = await runReview(
     { repo: REPO, pr: 5, again: false, maxOutputTokens: 5 },
     PATHS,
     f.deps,
   );
+  assert.deepEqual(f.statuses(), []);
+  assert.equal(out.budgetLimit, true);
+  assert.ok(out.errors.some((e) => /budget ran out; no status posted/.test(e)));
+  assert.equal(out.outputTokens, 10);
+  // No budget left at all: still no status.
+  const none = fake();
+  const out2 = await runReview(
+    { repo: REPO, pr: 5, again: false, maxOutputTokens: 0 },
+    PATHS,
+    none.deps,
+  );
+  assert.deepEqual(none.statuses(), []);
+  assert.equal(out2.budgetLimit, true);
+  // Without a caller's budget, the same run is not budget-limited.
+  const free = await go(fake());
+  assert.equal(free.budgetLimit, false);
+});
+
+test("review: a head that moved while it was read is read once more after a pause", async () => {
+  const f = fake({ fetchedFirst: "f".repeat(40) });
+  const out = await go(f);
+  assert.deepEqual(f.sleeps, [MOVED_RETRY_MS]);
+  assert.deepEqual(out.errors, []);
   assert.deepEqual(
     f.statuses().map((s) => [s.context, s.state]),
-    [["review/opus", "failure"]],
+    [["review/opus", "success"]],
   );
-  assert.match(f.statuses()[0]?.description ?? "", /review incomplete: output tokens/);
-  assert.equal(out.outputTokens, 10);
-  // No budget left: no session can spend anything.
-  const none = fake();
-  await runReview({ repo: REPO, pr: 5, again: false, maxOutputTokens: 0 }, PATHS, none.deps);
-  assert.match(none.statuses()[0]?.description ?? "", /review incomplete: output tokens/);
+  // Still moved on the second read: nothing is reviewed or posted.
+  const g = fake({ fetched: "f".repeat(40) });
+  const out2 = await go(g);
+  assert.deepEqual(g.sleeps, [MOVED_RETRY_MS]);
+  assert.equal(g.sessions.length, 0);
+  assert.deepEqual(g.statuses(), []);
+  assert.ok(out2.errors.some((e) => /moved while it was read/.test(e)));
 });
 
 test("review: a file list that is not whole fails closed", async () => {
