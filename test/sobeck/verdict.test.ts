@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parsePolicy } from "../../src/policy/policy.ts";
+import { YELLOW_AUTO_ENABLED } from "../../src/sobeck/config.ts";
 import { computeVerdict, verdictSummary } from "../../src/sobeck/verdict.ts";
 import { fakeGithubToken } from "../helpers.ts";
 import { BOT, facts, file, HEAD, OLD, OWNER, review } from "./helpers.ts";
@@ -191,4 +192,56 @@ test("verdict: a green PR from a fork or an outside author needs approval", () =
 test("verdict: the bot and code owners clear green on their own branches", () => {
   assert.equal(computeVerdict(facts({ author: BOT })).cleared, true);
   assert.equal(computeVerdict(facts({ author: OWNER })).cleared, true);
+});
+
+const levels = (green: number, yellow: number, reasons: string[] = []) => ({
+  green,
+  yellow,
+  reasons,
+});
+
+test("verdict: green at N2 and trusted clears alone", () => {
+  const v = computeVerdict(facts({ levels: levels(2, 2) }));
+  assert.equal(v.cleared, true);
+  assert.deepEqual(v.levels, { green: 2, yellow: 2 });
+});
+
+test("verdict: green at N1 is held, and clears with a code-owner approval", () => {
+  const demoted = levels(1, 1, ["green demoted by 1 (revert of PR #4)"]);
+  const held = computeVerdict(facts({ levels: demoted }));
+  assert.equal(held.cleared, false);
+  assert.match(
+    held.reasons.join("\n"),
+    /green at N1 \(demoted: green demoted by 1.*\): needs approval/,
+  );
+  const approved = computeVerdict(facts({ levels: demoted, reviews: [review(OWNER, "APPROVED")] }));
+  assert.equal(approved.cleared, true);
+});
+
+test("verdict: green at N1 from the file alone is held too", () => {
+  const v = computeVerdict(facts({ levels: levels(1, 1) }));
+  assert.equal(v.cleared, false);
+  assert.match(v.reasons.join("\n"), /green at N1 \(file level\)/);
+});
+
+test("verdict: yellow is held at N2, and at N3 while YELLOW_AUTO_ENABLED is off", () => {
+  assert.equal(YELLOW_AUTO_ENABLED, false);
+  for (const yellow of [1, 2, 3]) {
+    const v = computeVerdict(facts({ files: [file("prompts/x.md")], levels: levels(2, yellow) }));
+    assert.equal(v.lane, "yellow");
+    assert.equal(v.cleared, false, `yellow N${yellow}`);
+    const ok = computeVerdict(
+      facts({
+        files: [file("prompts/x.md")],
+        levels: levels(2, yellow),
+        reviews: [review(OWNER, "APPROVED")],
+      }),
+    );
+    assert.equal(ok.cleared, true);
+  }
+});
+
+test("verdict: the summary shows the effective levels", () => {
+  const v = computeVerdict(facts({ levels: levels(1, 2) }));
+  assert.match(verdictSummary(v), /Effective levels: green N1, yellow N2/);
 });

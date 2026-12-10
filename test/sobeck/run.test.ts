@@ -1,9 +1,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { parseLevels } from "../../src/policy/levels.ts";
 import { createClient } from "../../src/sobeck/github.ts";
 import { run } from "../../src/sobeck/run.ts";
 import { realOwnership, realPolicy } from "../helpers.ts";
-import { BOT, botMessage, type Call, fakeClient, file, HEAD } from "./helpers.ts";
+import {
+  BOT,
+  botMessage,
+  type Call,
+  demotionRoutes,
+  eventsPath,
+  fakeClient,
+  file,
+  HEAD,
+  testLevels,
+  WINDOW_START,
+} from "./helpers.ts";
 
 const REPO = "o/r";
 const pull = {
@@ -31,6 +43,7 @@ function routes(files: unknown[], extra: Record<string, unknown> = {}): Record<s
     [`GET /repos/${REPO}/pulls/7/reviews`]: [],
     [`GET /repos/${REPO}/commits/${HEAD}/check-runs?check_name=sobeck`]: { check_runs: [] },
     [`GET /repos/${REPO}/issues/7/labels`]: [],
+    ...demotionRoutes(REPO),
     ...extra,
   };
 }
@@ -61,6 +74,7 @@ test("run: a green PR gets a success check and auto-merge", async () => {
     payload: prEvent,
     policy: realPolicy,
     ownership: realOwnership,
+    levels: testLevels,
     codeOwnersText: "* @renonreis",
   });
   assert.equal(code, 0);
@@ -84,6 +98,7 @@ test("run: a red PR gets an action_required check, auto-merge off, stale lane la
     payload: prEvent,
     policy: realPolicy,
     ownership: realOwnership,
+    levels: testLevels,
     codeOwnersText: "* @renonreis",
   });
   assert.equal(code, 0);
@@ -115,6 +130,7 @@ test("run: every evaluation posts fresh check runs and never patches an old one"
     payload: prEvent,
     policy: realPolicy,
     ownership: realOwnership,
+    levels: testLevels,
     codeOwnersText: undefined,
   });
   assert.equal(find(calls, "PATCH").length, 0);
@@ -138,6 +154,7 @@ test("run: a check run named sobeck that the gate does not own is never reused",
     payload: prEvent,
     policy: realPolicy,
     ownership: realOwnership,
+    levels: testLevels,
     codeOwnersText: undefined,
   });
   assert.equal(find(calls, "PATCH", `/repos/${REPO}/check-runs/7`).length, 0);
@@ -153,6 +170,7 @@ test("run: the check says evaluating before any verdict", async () => {
     payload: prEvent,
     policy: realPolicy,
     ownership: realOwnership,
+    levels: testLevels,
     codeOwnersText: undefined,
   });
   const writes = calls.filter((c) => c.method === "POST" && c.path.includes("/check-runs"));
@@ -180,6 +198,7 @@ test("run: several open PRs with one head are all held", async () => {
     payload: prEvent,
     policy: realPolicy,
     ownership: realOwnership,
+    levels: testLevels,
     codeOwnersText: undefined,
   });
   const last = body<{ conclusion: string; output: { title: string } }>(lastCheck(calls));
@@ -210,6 +229,7 @@ test("run: a head that moves while judging gets no verdict from stale data", asy
     payload: prEvent,
     policy: realPolicy,
     ownership: realOwnership,
+    levels: testLevels,
     codeOwnersText: undefined,
   });
   assert.equal(code, 0);
@@ -233,6 +253,7 @@ test("run: a green PR that is already clean is merged directly, pinned to the he
     payload: prEvent,
     policy: realPolicy,
     ownership: realOwnership,
+    levels: testLevels,
     codeOwnersText: undefined,
   });
   assert.equal(code, 0);
@@ -241,6 +262,171 @@ test("run: a green PR that is already clean is merged directly, pinned to the he
     merge_method: "rebase",
     sha: HEAD,
   });
+});
+
+const clean = {
+  "GRAPHQL enablePullRequestAutoMerge": () => {
+    throw new Error("graphql: Pull request is in clean status");
+  },
+};
+
+async function runClean(ref: string, headRepo: string | null, extra: Record<string, unknown> = {}) {
+  const p = {
+    ...pull,
+    head: { ...pull.head, ref, repo: headRepo ? { full_name: headRepo } : null },
+  };
+  const logs: string[] = [];
+  const { client, calls } = fakeClient(
+    routes([file("docs/guides/a.md")], {
+      ...clean,
+      [`GET /repos/${REPO}/pulls/7`]: p,
+      [`GET /repos/${REPO}/commits/${HEAD}/pulls`]: [p],
+      ...extra,
+    }),
+  );
+  await run({
+    client,
+    repo: REPO,
+    eventName: "workflow_run",
+    payload: prEvent,
+    policy: realPolicy,
+    ownership: realOwnership,
+    levels: testLevels,
+    codeOwnersText: undefined,
+    log: (m) => logs.push(m),
+  });
+  return { calls, logs };
+}
+
+test("run: after its own clean-status merge SOBECK deletes the zd branch", async () => {
+  const { calls } = await runClean("zd/apollo/x", REPO);
+  assert.equal(find(calls, "PUT", `/repos/${REPO}/pulls/7/merge`).length, 1);
+  assert.equal(find(calls, "DELETE", `/repos/${REPO}/git/refs/heads/zd/apollo/x`).length, 1);
+});
+
+test("run: no branch is deleted for a fork, an unknown head repo or a non-zd branch", async () => {
+  for (const [ref, repo] of [
+    ["zd/apollo/x", "someone/r"],
+    ["zd/apollo/x", null],
+    ["feature/x", REPO],
+    ["zd/nobody/x", REPO],
+    ["main", REPO],
+  ] as const) {
+    const { calls } = await runClean(ref, repo);
+    assert.equal(find(calls, "DELETE").length, 0, `${ref} ${repo}`);
+  }
+});
+
+test("run: no branch is deleted when the merge itself fails or auto-merge was enabled", async () => {
+  const failed = await runClean("zd/apollo/x", REPO, {
+    [`PUT /repos/${REPO}/pulls/7/merge`]: () => {
+      throw new Error("405");
+    },
+  });
+  assert.equal(find(failed.calls, "DELETE").length, 0);
+  const { client, calls } = fakeClient(routes([file("docs/guides/a.md")]));
+  await run({
+    client,
+    repo: REPO,
+    eventName: "workflow_run",
+    payload: prEvent,
+    policy: realPolicy,
+    ownership: realOwnership,
+    levels: testLevels,
+    codeOwnersText: undefined,
+  });
+  assert.equal(find(calls, "DELETE").length, 0, "GitHub deletes after its own auto-merge");
+});
+
+test("run: a failed branch delete is only a warning", async () => {
+  const { calls, logs } = await runClean("zd/apollo/x", REPO, {
+    [`DELETE /repos/${REPO}/git/refs/heads/zd/apollo/x`]: () => {
+      throw new Error("422 Reference does not exist");
+    },
+  });
+  assert.ok(logs.some((l) => l.startsWith("warning: could not delete branch")));
+  assert.equal(body<{ conclusion: string }>(lastCheck(calls)).conclusion, "success");
+});
+
+test("run: a demotion since the window start holds a green PR; the summary says why", async () => {
+  const sha = "d".repeat(40);
+  const { client, calls } = fakeClient(
+    routes([file("docs/guides/a.md")], {
+      [`GET /repos/${REPO}/commits?sha=main&since=${encodeURIComponent(WINDOW_START)}`]: [
+        {
+          sha: "e".repeat(40),
+          commit: {
+            message: `This reverts commit ${sha}.`,
+            committer: { date: "2026-02-01T00:00:00Z" },
+          },
+        },
+      ],
+      [`GET /repos/${REPO}/commits/${sha}/pulls`]: [
+        { number: 3, merged_at: "2026-01-15T00:00:00Z", head: { sha: "3".repeat(40) } },
+      ],
+      [`GET /repos/${REPO}/commits/${"3".repeat(40)}/check-runs?check_name=sobeck`]: {
+        check_runs: [
+          {
+            id: 1,
+            external_id: "sobeck-gate",
+            app: { slug: "github-actions" },
+            output: { title: "green: cleared" },
+          },
+        ],
+      },
+    }),
+  );
+  await run({
+    client,
+    repo: REPO,
+    eventName: "workflow_run",
+    payload: prEvent,
+    policy: realPolicy,
+    ownership: realOwnership,
+    levels: testLevels,
+    codeOwnersText: "* @renonreis",
+  });
+  const check = lastCheck(calls);
+  assert.equal(body<{ conclusion: string }>(check).conclusion, "action_required");
+  assert.match(body<{ output: { summary: string } }>(check).output.summary, /green at N1/);
+  assert.equal(find(calls, "disablePullRequestAutoMerge").length, 1);
+});
+
+test("run: a failed demotion read holds a green PR instead of failing the gate", async () => {
+  const { client, calls } = fakeClient(
+    routes([file("docs/guides/a.md")], {
+      [`GET ${eventsPath(REPO)}`]: () => {
+        throw new Error("rate limited");
+      },
+    }),
+  );
+  const code = await run({
+    client,
+    repo: REPO,
+    eventName: "workflow_run",
+    payload: prEvent,
+    policy: realPolicy,
+    ownership: realOwnership,
+    levels: testLevels,
+    codeOwnersText: undefined,
+  });
+  assert.equal(code, 0);
+  assert.equal(body<{ conclusion: string }>(lastCheck(calls)).conclusion, "action_required");
+});
+
+test("run: a levels file below N2 holds a green PR", async () => {
+  const { client, calls } = fakeClient(routes([file("docs/guides/a.md")]));
+  await run({
+    client,
+    repo: REPO,
+    eventName: "workflow_run",
+    payload: prEvent,
+    policy: realPolicy,
+    ownership: realOwnership,
+    levels: parseLevels("{"),
+    codeOwnersText: undefined,
+  });
+  assert.equal(body<{ conclusion: string }>(lastCheck(calls)).conclusion, "action_required");
 });
 
 test("run: a held PR is never merged, even when GitHub says clean", async () => {
@@ -258,6 +444,7 @@ test("run: a held PR is never merged, even when GitHub says clean", async () => 
     payload: prEvent,
     policy: realPolicy,
     ownership: realOwnership,
+    levels: testLevels,
     codeOwnersText: undefined,
   });
   assert.equal(find(calls, "PUT").length, 0);
@@ -278,6 +465,7 @@ test("run: a failure to enable auto-merge does not change the check", async () =
     payload: prEvent,
     policy: realPolicy,
     ownership: realOwnership,
+    levels: testLevels,
     codeOwnersText: undefined,
   });
   assert.equal(code, 0);
@@ -295,6 +483,7 @@ test("run: workflow_run re-checks the open PR with that head", async () => {
     payload: { workflow_run: { head_sha: HEAD } },
     policy: realPolicy,
     ownership: realOwnership,
+    levels: testLevels,
     codeOwnersText: undefined,
   });
   assert.equal(code, 0);
@@ -310,6 +499,7 @@ test("run: workflow_run with no open PR does nothing", async () => {
     payload: { workflow_run: { head_sha: HEAD } },
     policy: realPolicy,
     ownership: realOwnership,
+    levels: testLevels,
     codeOwnersText: undefined,
   });
   assert.equal(code, 0);
@@ -331,6 +521,7 @@ test("run: an API error marks the check as failed and exits 1", async () => {
     payload: prEvent,
     policy: realPolicy,
     ownership: realOwnership,
+    levels: testLevels,
     codeOwnersText: undefined,
   });
   assert.equal(code, 1);
@@ -347,6 +538,7 @@ test("run: pull_request_target is not a gate trigger any more", async () => {
     payload: { pull_request: { number: 7, head: { sha: HEAD } } },
     policy: realPolicy,
     ownership: realOwnership,
+    levels: testLevels,
     codeOwnersText: undefined,
   });
   assert.equal(code, 1);
@@ -362,6 +554,7 @@ test("run: an unknown event exits 1", async () => {
     payload: {},
     policy: realPolicy,
     ownership: realOwnership,
+    levels: testLevels,
     codeOwnersText: undefined,
   });
   assert.equal(code, 1);
@@ -400,6 +593,7 @@ test("run: bot commits are read one by one; a commit outside its function's file
     payload: prEvent,
     policy: realPolicy,
     ownership: realOwnership,
+    levels: testLevels,
     codeOwnersText: "* @renonreis",
   });
   assert.equal(code, 0);
@@ -431,6 +625,7 @@ test("run: more than 50 commits is red and no commit details are fetched", async
     payload: prEvent,
     policy: realPolicy,
     ownership: realOwnership,
+    levels: testLevels,
     codeOwnersText: "* @renonreis",
   });
   assert.equal(body<{ conclusion: string }>(lastCheck(calls)).conclusion, "action_required");
@@ -454,6 +649,7 @@ test("run: a failure reading a bot commit is a gate error, not a pass", async ()
     payload: prEvent,
     policy: realPolicy,
     ownership: realOwnership,
+    levels: testLevels,
     codeOwnersText: "* @renonreis",
   });
   assert.equal(code, 1);
