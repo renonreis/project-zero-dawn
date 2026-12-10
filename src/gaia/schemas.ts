@@ -166,3 +166,89 @@ export function parseFinding(message: string): Validated<Finding> {
     },
   };
 }
+
+export type Severity = "high" | "medium" | "low";
+export type ReviewFinding = {
+  severity: Severity;
+  blocking: boolean; // computed by code: the model's flag, or severity high
+  file: string;
+  line?: number;
+  title: string;
+  detail: string;
+  evidence: string;
+};
+export type Review = { summary: string; findings: ReviewFinding[] };
+
+const SEVERITIES: readonly string[] = ["high", "medium", "low"];
+export const MAX_REVIEW_FINDINGS = 50;
+const MAX_REVIEW_SUMMARY = 4000;
+const MAX_REVIEW_TITLE = 200;
+const MAX_REVIEW_DETAIL = 2000;
+const MAX_REVIEW_EVIDENCE = 1000;
+const MAX_REVIEW_LINE = 10_000_000;
+
+// The reviewer's final message (F4.1). `diffPaths` are the paths the diff touches. Any miss
+// makes the whole review invalid, and an invalid review blocks. Code computes `blocking`.
+export function parseReview(message: string, diffPaths: ReadonlySet<string>): Validated<Review> {
+  const parsed = parseFinalMessage(message);
+  if (!parsed.ok) return { ok: false, errors: [parsed.error] };
+  const v = parsed.value;
+  const errors: string[] = [];
+  if (!text(v.summary, MAX_REVIEW_SUMMARY)) {
+    errors.push(`summary: a non-empty string of at most ${MAX_REVIEW_SUMMARY} characters`);
+  }
+  const raw = v.findings;
+  const findings: ReviewFinding[] = [];
+  if (!Array.isArray(raw) || raw.length > MAX_REVIEW_FINDINGS) {
+    errors.push(`findings: a list of 0 to ${MAX_REVIEW_FINDINGS} entries`);
+  } else {
+    raw.forEach((item: unknown, i: number) => {
+      const at = `findings[${i}]`;
+      if (typeof item !== "object" || item === null || Array.isArray(item)) {
+        errors.push(`${at}: an object`);
+        return;
+      }
+      const f = item as Record<string, unknown>;
+      const before = errors.length;
+      if (typeof f.severity !== "string" || !SEVERITIES.includes(f.severity)) {
+        errors.push(`${at}.severity: high, medium or low`);
+      }
+      if (typeof f.file !== "string" || !diffPaths.has(f.file)) {
+        errors.push(`${at}.file: a path that the diff touches`);
+      }
+      if (
+        f.line !== undefined &&
+        f.line !== null &&
+        !(
+          Number.isInteger(f.line) &&
+          (f.line as number) >= 1 &&
+          (f.line as number) <= MAX_REVIEW_LINE
+        )
+      ) {
+        errors.push(`${at}.line: a positive integer, or left out`);
+      }
+      if (f.blocking !== undefined && typeof f.blocking !== "boolean") {
+        errors.push(`${at}.blocking: true or false`);
+      }
+      if (!text(f.title, MAX_REVIEW_TITLE))
+        errors.push(`${at}.title: 1 to ${MAX_REVIEW_TITLE} characters`);
+      if (!text(f.detail, MAX_REVIEW_DETAIL))
+        errors.push(`${at}.detail: 1 to ${MAX_REVIEW_DETAIL} characters`);
+      if (!text(f.evidence, MAX_REVIEW_EVIDENCE)) {
+        errors.push(`${at}.evidence: 1 to ${MAX_REVIEW_EVIDENCE} characters`);
+      }
+      if (errors.length > before) return;
+      findings.push({
+        severity: f.severity as Severity,
+        blocking: f.blocking === true || f.severity === "high",
+        file: f.file as string,
+        ...(typeof f.line === "number" ? { line: f.line } : {}),
+        title: f.title as string,
+        detail: f.detail as string,
+        evidence: f.evidence as string,
+      });
+    });
+  }
+  if (errors.length > 0) return { ok: false, errors: errors.slice(0, 5) };
+  return { ok: true, value: { summary: v.summary as string, findings } };
+}

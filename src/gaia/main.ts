@@ -17,6 +17,7 @@ import { createClient } from "../sobeck/github.ts";
 import { runEval } from "./eval.ts";
 import { runFlow } from "./flow-run.ts";
 import { botEnv, installationToken, revokeToken } from "./github-app.ts";
+import { runReview } from "./review.ts";
 import { type Deps, type Paths, runTask } from "./run.ts";
 import { validateTask } from "./task.ts";
 
@@ -137,11 +138,55 @@ async function evalCommand(args: string[]): Promise<number> {
   return evalOk(outcome.state, updateBaseline) ? 0 : 1;
 }
 
+// Read-only use of the engineer's own login: GITHUB_TOKEN, else `gh auth token`.
+function readToken(): string {
+  const fromEnv = process.env.GITHUB_TOKEN?.trim();
+  if (fromEnv) return fromEnv;
+  const r = deps.exec("gh", ["auth", "token"]);
+  if (r.status !== 0 || r.stdout.trim() === "") {
+    throw new Error("no GitHub token: run `gh auth login`");
+  }
+  return r.stdout.trim();
+}
+
+// `review --pr <n> [--again]`
+async function reviewCommand(args: string[]): Promise<number> {
+  const usage = "usage: node src/gaia/main.ts review --pr <n> [--again]";
+  const again = args.includes("--again");
+  const at = args.indexOf("--pr");
+  const pr = at >= 0 ? Number(args[at + 1]) : Number.NaN;
+  const known = args.filter((a, i) => a === "--again" || a === "--pr" || (at >= 0 && i === at + 1));
+  if (known.length !== args.length || !(Number.isInteger(pr) && pr > 0)) {
+    console.error(usage);
+    return 2;
+  }
+  const repo = repoName();
+  const outcome = await runReview({ repo, pr, again }, gaiaPaths(), {
+    flow: deps,
+    reader: createClient({ token: readToken() }),
+    github: async () => {
+      const token = await installationToken(repo);
+      return {
+        client: createClient({ token }),
+        revoke: () => revokeToken(token).catch(() => {}),
+      };
+    },
+    env: process.env,
+    mkTmp: () => mkdtempSync(join(tmpdir(), "zd-review-")),
+    rmTmp: (p) => rmSync(p, { recursive: true, force: true }),
+  });
+  console.log(JSON.stringify(outcome, null, 2));
+  for (const e of outcome.errors) console.error(`review: ${e}`);
+  if (outcome.errors.length > 0) return 1;
+  return outcome.results.every((r) => r.state === "success") ? 0 : 1;
+}
+
 const evalOk = (state: string, updateBaseline: boolean) => updateBaseline || state === "success";
 
 async function main(): Promise<number> {
   const [command, id] = process.argv.slice(2);
   if (command === "eval") return evalCommand(process.argv.slice(3));
+  if (command === "review") return reviewCommand(process.argv.slice(3));
   if (command !== "run" || !id) {
     console.error("usage: pnpm gaia run <task-id>   (reads ~/.zero-dawn/tasks/<task-id>.json)");
     return 2;
