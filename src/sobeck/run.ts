@@ -1,6 +1,7 @@
 import type { LevelsLoad } from "../policy/levels.ts";
 import type { OwnershipLoad } from "../policy/ownership.ts";
 import type { PolicyLoad } from "../policy/policy.ts";
+import { requiredReviewers } from "../policy/reviewers.ts";
 import { parseCodeOwners } from "./codeowners.ts";
 import type { CommitFacts, CommitFile } from "./commits.ts";
 import {
@@ -14,11 +15,19 @@ import {
 } from "./config.ts";
 import { type EffectiveLevels, failedLevels, resolveLevels } from "./demotion.ts";
 import { readDemotions } from "./demotion-read.ts";
-import { evalGateRequired, readEvalStatus } from "./eval-gate.ts";
+import { EVAL_CONTEXT, evalGateRequired, readEvalStatus } from "./eval-gate.ts";
 import type { GhFile } from "./files.ts";
 import { type GithubClient, GithubError } from "./github.ts";
+import { readReviewStatuses } from "./review-gate.ts";
 import { isTestFile, selectSpec, type ThreadFacts } from "./thread.ts";
-import { computeVerdict, type GhReview, verdictSummary, verdictTitle } from "./verdict.ts";
+import { type ManifestReads, type ManifestText, manifestTargets } from "./triggers.ts";
+import {
+  computeVerdict,
+  type GhReview,
+  type PrFacts,
+  verdictSummary,
+  verdictTitle,
+} from "./verdict.ts";
 
 export type RunInput = {
   client: GithubClient;
@@ -159,7 +168,7 @@ async function readFileAt(
   try {
     const got = await client.rest<GhContent | undefined>(
       "GET",
-      `/repos/${repo}/contents/${path}?ref=${encodeURIComponent(ref)}`,
+      `/repos/${repo}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(ref)}`,
     );
     if (got === undefined || got.type !== "file") return null;
     if ((got.size ?? 0) > MAX_THREAD_FILE_BYTES) return null;
@@ -233,6 +242,38 @@ async function readThread(
   return facts;
 }
 
+// The manifests the PR adds, changes or renames, at the base and at the head (F4.3). Reads
+// nothing, and returns undefined, when no changed file matches a manifest glob. A file
+// that cannot be read is `null`, which the check fails closed on.
+async function readManifests(
+  client: GithubClient,
+  repo: string,
+  policy: PolicyLoad,
+  files: GhFile[],
+  baseRef: string,
+  headSha: string,
+): Promise<ManifestReads | undefined> {
+  const targets = manifestTargets(policy, files);
+  if (targets.length === 0) return undefined;
+  const reads: ManifestReads = {};
+  const at = async (path: string, ref: string): Promise<ManifestText> => {
+    try {
+      const text = await readFileAt(client, repo, path, ref);
+      return text === undefined ? null : text; // absent where it must exist: unreadable
+    } catch {
+      return null;
+    }
+  };
+  for (const t of targets) {
+    if (t.problem !== undefined) continue;
+    reads[t.path] = {
+      base: t.added || t.basePath === undefined ? undefined : await at(t.basePath, baseRef),
+      head: await at(t.path, headSha),
+    };
+  }
+  return reads;
+}
+
 // Effective levels from the base branch. Never throws: any problem gives N1 in every lane.
 async function readLevels(input: RunInput, baseRef: string): Promise<EffectiveLevels> {
   try {
@@ -270,7 +311,15 @@ async function evaluate(
   const evalStatus = evalGateRequired(input.policy, files, pull.changed_files)
     ? await readEvalStatus(client, repo, pull.head.sha)
     : undefined;
-  const verdict = computeVerdict({
+  const manifests = await readManifests(
+    client,
+    repo,
+    input.policy,
+    files,
+    pull.base?.sha ?? pull.base?.ref ?? "",
+    pull.head.sha,
+  );
+  const base: PrFacts = {
     number: pull.number,
     headSha: pull.head.sha,
     author: pull.user.login,
@@ -290,7 +339,25 @@ async function evaluate(
     repo,
     levels,
     evalStatus,
-  });
+    manifests,
+  };
+  let verdict = computeVerdict(base);
+  // Review statuses matter only to a yellow PR, so green and red read none.
+  if (verdict.lane === "yellow") {
+    const required = requiredReviewers(
+      commits.map((c) => ({ login: c.login, message: c.message })),
+      BOT_LOGIN,
+    );
+    if (required.ok) {
+      const reviewStatuses = await readReviewStatuses(
+        client,
+        repo,
+        pull.head.sha,
+        required.reviewers,
+      );
+      verdict = computeVerdict({ ...base, reviewStatuses });
+    }
+  }
   return { pull, verdict };
 }
 
@@ -351,81 +418,97 @@ async function applyVerdict(input: RunInput, judged: Judged): Promise<void> {
   }
 }
 
-// Returns the process exit code. The gate runs only on workflow_run, which always
-// runs from the default branch: after `checks` (any PR push or edit) and after
-// `sobeck-review` (any review). It finds the open PR by the triggering head SHA.
+// Returns the process exit code. The gate runs on workflow_run (after `checks` and
+// `sobeck-review`) and on `status` (an `eval` or `review/*` status), which always run from
+// the default branch. It finds the open PR by the triggering head SHA.
 export async function run(input: RunInput): Promise<number> {
   const log = input.log ?? (() => {});
   let headSha: string | undefined;
   try {
     const payload = asRecord(input.payload);
+    let sha: string;
     if (input.eventName === "workflow_run") {
-      const sha = asRecord(payload.workflow_run).head_sha;
-      if (typeof sha !== "string" || sha === "") throw new Error("event has no head_sha");
-      headSha = sha;
-      const pulls = await input.client.rest<GhPull[]>(
-        "GET",
-        `/repos/${input.repo}/commits/${sha}/pulls`,
-      );
-      const open = (Array.isArray(pulls) ? pulls : []).filter(
-        (p) => p.state === "open" && p.head?.sha === sha,
-      );
-      if (open.length === 0) {
-        log(`no open PR has head ${sha}; nothing to judge`);
+      const value = asRecord(payload.workflow_run).head_sha;
+      if (typeof value !== "string" || value === "") throw new Error("event has no head_sha");
+      sha = value;
+    } else if (input.eventName === "status") {
+      // A commit status. Only the contexts the gate reads can change a verdict.
+      const context = payload.context;
+      if (
+        typeof context !== "string" ||
+        (context !== EVAL_CONTEXT && !context.startsWith("review/"))
+      ) {
+        log(`status context ${JSON.stringify(context)} is not read by the gate; nothing to do`);
         return 0;
       }
-      // While the gate works, the check is not a success: a stale pass from an older
-      // verdict must not survive an outage or a revoked approval.
+      const value = payload.sha;
+      if (typeof value !== "string" || value === "") throw new Error("event has no sha");
+      sha = value;
+    } else {
+      throw new Error(`unsupported event "${input.eventName}"`);
+    }
+    headSha = sha;
+    const pulls = await input.client.rest<GhPull[]>(
+      "GET",
+      `/repos/${input.repo}/commits/${sha}/pulls`,
+    );
+    const open = (Array.isArray(pulls) ? pulls : []).filter(
+      (p) => p.state === "open" && p.head?.sha === sha,
+    );
+    if (open.length === 0) {
+      log(`no open PR has head ${sha}; nothing to judge`);
+      return 0;
+    }
+    // While the gate works, the check is not a success: a stale pass from an older
+    // verdict must not survive an outage or a revoked approval.
+    await writeCheck(
+      input.client,
+      input.repo,
+      sha,
+      "action_required",
+      "evaluating",
+      "SOBECK is re-evaluating this commit.",
+    );
+    const defaultBranch = String(asRecord(payload.repository).default_branch ?? "main");
+    const levels = await readLevels(input, defaultBranch);
+    const judged: Judged[] = [];
+    for (const p of open) judged.push(await evaluate(input, p.number, defaultBranch, levels));
+
+    // The files and reviews must belong to the commit being judged.
+    for (const { pull } of judged) {
+      const now = await input.client.rest<GhPull>(
+        "GET",
+        `/repos/${input.repo}/pulls/${pull.number}`,
+      );
+      if (now.head.sha !== sha || pull.head.sha !== sha) {
+        log(`PR #${pull.number} moved from ${sha} while judging; the new head gets its own run`);
+        return 0;
+      }
+    }
+
+    if (judged.length > 1) {
+      // One check run serves every PR with this head, so no single verdict may speak
+      // for the others. Hold them all.
+      const numbers = judged.map((j) => `#${j.pull.number}`).join(", ");
       await writeCheck(
         input.client,
         input.repo,
         sha,
         "action_required",
-        "evaluating",
-        "SOBECK is re-evaluating this commit.",
+        "held: several PRs share this commit",
+        `Open PRs ${numbers} share head ${sha}. SOBECK holds all of them. Close all but one.`,
       );
-      const defaultBranch = String(asRecord(payload.repository).default_branch ?? "main");
-      const levels = await readLevels(input, defaultBranch);
-      const judged: Judged[] = [];
-      for (const p of open) judged.push(await evaluate(input, p.number, defaultBranch, levels));
-
-      // The files and reviews must belong to the commit being judged.
-      for (const { pull } of judged) {
-        const now = await input.client.rest<GhPull>(
-          "GET",
-          `/repos/${input.repo}/pulls/${pull.number}`,
-        );
-        if (now.head.sha !== sha || pull.head.sha !== sha) {
-          log(`PR #${pull.number} moved from ${sha} while judging; the new head gets its own run`);
-          return 0;
-        }
-      }
-
-      if (judged.length > 1) {
-        // One check run serves every PR with this head, so no single verdict may speak
-        // for the others. Hold them all.
-        const numbers = judged.map((j) => `#${j.pull.number}`).join(", ");
-        await writeCheck(
-          input.client,
-          input.repo,
-          sha,
-          "action_required",
-          "held: several PRs share this commit",
-          `Open PRs ${numbers} share head ${sha}. SOBECK holds all of them. Close all but one.`,
-        );
-        for (const j of judged)
-          await syncLabels(input.client, input.repo, j.pull.number, ["lane:red"]);
-        log(`held: ${numbers} share head ${sha}`);
-        return 0;
-      }
-      const [only] = judged;
-      if (only) {
-        log(`PR #${only.pull.number} @ ${sha}: ${verdictTitle(only.verdict)}`);
-        await applyVerdict(input, only);
-      }
+      for (const j of judged)
+        await syncLabels(input.client, input.repo, j.pull.number, ["lane:red"]);
+      log(`held: ${numbers} share head ${sha}`);
       return 0;
     }
-    throw new Error(`unsupported event "${input.eventName}"`);
+    const [only] = judged;
+    if (only) {
+      log(`PR #${only.pull.number} @ ${sha}: ${verdictTitle(only.verdict)}`);
+      await applyVerdict(input, only);
+    }
+    return 0;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     log(`error: ${message}`);
