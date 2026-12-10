@@ -178,7 +178,7 @@ Each PR of this slice adds its behaviour-changing and safety-relevant choices he
 - The feature flow's architect plans files only under `src/`, and `src/**` is never yellow here, so in this repo only single-task runs can produce a yellow PR today.
 - The night loop's PR step runs only when the task loop ends with no ready task, or after failed runs in a row. A cap or a usage limit skips it. Each review or eval counts as one run against the caps.
 - The night loop decides "yellow" from SOBECK's own verdict on the head. A PR with no verdict yet is skipped and listed in the summary.
-- Any bot status counts as "already reviewed", including a `failure` posted for a budget reason. Only the engineer's `--again` re-runs it, and an approval still clears the PR.
+- Any bot status counts as "already reviewed". Only the engineer's `--again` re-runs it, and an approval still clears the PR.
 - `YELLOW_AUTO_ENABLED` is on. Yellow stays held until a promotion PR sets yellow 3, and a test pins that.
 
 ## PR plan
@@ -198,3 +198,9 @@ Each PR of this slice adds its behaviour-changing and safety-relevant choices he
 2. **F4.4:** the full A6 rule. Slice 4 ships the code and the yellow 2→3 move. F4.4 stays open until 20 mature yellow PRs qualify, and slice 5 may start before then.
 3. **Public API:** declared in the policy file (`yellowTriggers.publicApi`), plus the manifest changes listed under F4.3.
 4. **Spec gaps:** this file has the edge-case checklist and an "As built" section. Builders sort their choices, and only behaviour-changing and safety-relevant ones reach the TL;DR.
+
+**#64 and the follow-up, after the exit report.**
+- A review that breaks before it knows the required reviewers posts nothing. SOBECK already holds a PR with a missing status.
+- A head that moved while it was read (the API ahead of the fetch, right after a push) is read once more after 5 seconds. Only if it still differs does the review stop, and it posts nothing.
+- When the caller's budget runs out mid-review (the GAIA run's or the night's tokens or time, below the review's own caps), no status is posted and the remaining reviewers are skipped, so the next night reviews it again. Hitting the review's own caps, or its turn cap, still posts `failure`.
+
