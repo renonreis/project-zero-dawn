@@ -149,6 +149,11 @@ async function labelled(
     if (!pr || pr.number !== number) throw new Error(`PR #${number} cannot be read`);
     let target: LabelledPr["target"];
     const named = label === "escaped-bug" ? parseEscapeOf(pr.body) : undefined;
+    // An `Escape-of` that cannot be read (two numbers, or odd spacing) is not "names none":
+    // the lane would be guessed. It fails the read, so every lane goes to N1.
+    if (label === "escaped-bug" && named === undefined && /Escape-of:/i.test(pr.body ?? "")) {
+      throw new Error(`PR #${number} has an Escape-of line that cannot be read`);
+    }
     if (named !== undefined) {
       const t = await client.rest<GhPullRef | undefined>("GET", `/repos/${repo}/pulls/${named}`);
       if (!t || t.number !== named) throw new Error(`PR #${named} cannot be read`);

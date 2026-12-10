@@ -500,6 +500,30 @@ export async function runEval(
       }
       out.comparisons = results.map((r) => compareEval(baseline.evals[r.id], r));
       out.state = suiteState(out.comparisons);
+      // A run against main leaves one structured record, so the metrics report can bisect a
+      // regression to the PRs since the baseline. It has no `final` phase, so `toFinal`, the
+      // queue and `summarize` all skip it.
+      if (out.head === undefined) {
+        const baselineSha = exec(
+          "git",
+          ["log", "-1", "--format=%H", "origin/main", "--", BASELINE_FILE],
+          {
+            cwd: paths.repo,
+          },
+        );
+        deps.flow.appendLog({
+          kind: "eval",
+          phase: "suite",
+          subject: "main",
+          sha: mainSha,
+          baselineSha:
+            baselineSha.status === 0 && baselineSha.stdout.trim() !== ""
+              ? baselineSha.stdout.trim()
+              : undefined,
+          at: deps.flow.now().toISOString(),
+          comparisons: out.comparisons.map((c) => ({ id: c.id, verdict: c.verdict })),
+        });
+      }
 
       // The in-process runner uses main's flow-run, flow and schemas. Only the prompts
       // (and the other control files) of the candidate take effect, and the status says so.

@@ -17,13 +17,14 @@ import { botEnv, installationToken, revokeToken } from "../gaia/github-app.ts";
 import { createClient } from "../sobeck/github.ts";
 import { computeMetrics, renderMarkdown } from "./metrics.ts";
 import { type Exec, promote } from "./promote.ts";
-import { isoDay, readIncidents, readMergedBotPrs } from "./read.ts";
+import { isoDay, readIncidents, readMergedBotPrs, readSuspects } from "./read.ts";
 
 const ZD = join(homedir(), ".zero-dawn");
 const DEFAULT_DAYS = 30;
 
 const exec: Exec = (cmd, args, opts = {}) => {
-  const r = spawnSync(cmd, args, { encoding: "utf8", ...opts });
+  // A diff of a big commit can pass the 1 MB default; a cut output must not look like a clean one.
+  const r = spawnSync(cmd, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, ...opts });
   return {
     status: r.status ?? 1,
     stdout: r.stdout ?? "",
@@ -67,6 +68,9 @@ function repoFromOrigin(): string {
   return m[1].toLowerCase();
 }
 
+const repoRootOf = () =>
+  dirname(exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"]).stdout.trim());
+
 function flag(args: string[], name: string): string | undefined {
   const i = args.indexOf(name);
   return i >= 0 ? args[i + 1] : undefined;
@@ -84,9 +88,14 @@ async function metrics(args: string[]): Promise<number> {
   const client = createClient({ token: readToken() });
   const prs = await readMergedBotPrs(client, repo, new Date(now.getTime() - days * 86_400_000));
   const incidents = await readIncidents(client, repo);
-  const result = computeMetrics(readRunRecords(join(ZD, "runs")), prs, incidents, now, days, {
-    repo,
+  const records = readRunRecords(join(ZD, "runs"));
+  const suspects = await readSuspects(client, repo, prs, {
+    git: exec,
+    cwd: repoRootOf(),
+    now,
+    records,
   });
+  const result = computeMetrics(records, prs, incidents, now, days, { repo, suspects });
   const file = join(ZD, "reports", `metrics-${isoDay(now)}.md`);
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, renderMarkdown(result));
@@ -98,13 +107,12 @@ async function metrics(args: string[]): Promise<number> {
 async function promoteCommand(args: string[]): Promise<number> {
   const dryRun = args.includes("--dry-run");
   const repo = flag(args, "--repo") ?? repoFromOrigin();
-  const repoRoot = dirname(
-    exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"]).stdout.trim(),
-  );
+  const repoRoot = repoRootOf();
   const client = createClient({ token: readToken() });
   const outcome = await promote(
     {
       exec,
+      git: exec,
       client,
       botEnv: async () => {
         const token = await installationToken(repo);

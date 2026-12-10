@@ -4,6 +4,7 @@
 
 import { effectiveLevel, fileLevel, type LevelsLoad } from "../policy/levels.ts";
 import { type IncidentRead, isAgentPr, laneOf, type PrFact } from "./facts.ts";
+import type { SuspectRead } from "./suspects.ts";
 
 export const PROMOTION_MIN_PRS = 20;
 export const PROMOTION_MIN_AGE_DAYS = 14;
@@ -20,6 +21,9 @@ export type PromotionInput = {
   // The date of the newest commit on main that touched policy/levels.json.
   levelsChangedAt: string | undefined;
   incidents: IncidentRead;
+  // Suspect escapes: unlabelled doubts that block, but do not demote. Required, so a caller
+  // that forgets to read them does not promote by accident.
+  suspects: SuspectRead;
   prs: PrFact[]; // merged PRs of the repo; only agent PRs count
 };
 
@@ -64,6 +68,7 @@ function evaluateLane(input: PromotionInput, lane: PromotableLane): LanePromotio
   }
   result.fileLevel = fileLevel(levels, input.repo, lane);
   if (!incidents.ok) return no(`reverts and escapes unreadable: ${incidents.reasons.join("; ")}`);
+  if (!input.suspects.ok) return no(`suspects unreadable: ${input.suspects.reasons.join("; ")}`);
   const demotions = lane === "green" ? incidents.green : incidents.yellow;
   result.effectiveLevel = effectiveLevel(result.fileLevel, demotions);
 
@@ -96,6 +101,14 @@ function evaluateLane(input: PromotionInput, lane: PromotableLane): LanePromotio
       `a revert or escape targets ${[...new Set(blocked.map((i) => `#${i.pr}`))].join(", ")}`,
     );
   }
+  const open = input.suspects.suspects.filter((s) => s.lane === lane && hit.has(s.pr));
+  if (open.length > 0) {
+    return no(
+      open
+        .map((s) => `open suspect on #${s.pr} (${s.kind}) — label it not-escape or escaped-bug`)
+        .join("; "),
+    );
+  }
   if (mature.length < PROMOTION_MIN_PRS) {
     return no(
       `${mature.length} agent PR(s) merged at least ${PROMOTION_MIN_AGE_DAYS} days ago since the last levels change (${since.length} merged in all); ${PROMOTION_MIN_PRS} needed`,
@@ -106,7 +119,7 @@ function evaluateLane(input: PromotionInput, lane: PromotableLane): LanePromotio
   result.qualifies = true;
   result.noop = result.target === result.fileLevel;
   result.reasons.push(
-    `${mature.length} agent PRs merged at least ${PROMOTION_MIN_AGE_DAYS} days ago, none reverted or escaped`,
+    `${mature.length} agent PRs merged at least ${PROMOTION_MIN_AGE_DAYS} days ago, none reverted, escaped or under suspicion`,
   );
   return result;
 }

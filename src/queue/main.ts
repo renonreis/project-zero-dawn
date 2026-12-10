@@ -20,6 +20,7 @@ import { botEnv, installationToken, revokeToken } from "../gaia/github-app.ts";
 import type { Exec } from "../gaia/run.ts";
 import { type Task, validateTask } from "../gaia/task.ts";
 import { readRunRecords } from "../report/main.ts";
+import { readMergedBotPrs, readSuspects } from "../report/read.ts";
 import { createClient, type GithubClient } from "../sobeck/github.ts";
 import { branchesToDelete } from "./branches.ts";
 import { parseConfig } from "./config.ts";
@@ -326,6 +327,19 @@ async function nightCommand(): Promise<number> {
       if (v) verdicts.set(p.number, v);
     }
   }
+  // Suspects look 14 days past each merge, so PRs of the last 30 days are the ones that matter.
+  const suspects = await read(async () => {
+    const now = new Date();
+    const prs = await readMergedBotPrs(client, repo, new Date(now.getTime() - 30 * 86_400_000));
+    const got = await readSuspects(client, repo, prs, {
+      git: exec,
+      cwd: repoRoot(),
+      now,
+      records: readRunRecords(join(ZD, "runs")),
+    });
+    if (!got.ok) throw new Error(got.reasons.join("; "));
+    return got.suspects;
+  });
   const text = renderSummary({
     repo,
     night: result,
@@ -337,6 +351,7 @@ async function nightCommand(): Promise<number> {
     states,
     rebases,
     inbox: inboxSince(result.startedAt),
+    suspects,
   });
   const file = join(ZD, "reports", summaryFile(result.startedAt.toISOString().slice(0, 10)));
   mkdirSync(dirname(file), { recursive: true });
