@@ -2,9 +2,16 @@ import type { OwnershipLoad } from "../policy/ownership.ts";
 import type { PolicyLoad } from "../policy/policy.ts";
 import { parseCodeOwners } from "./codeowners.ts";
 import type { CommitFacts, CommitFile } from "./commits.ts";
-import { BOT_LOGIN, CHECK_NAME, MAX_COMMITS } from "./config.ts";
+import {
+  BOT_LOGIN,
+  CHECK_NAME,
+  MAX_COMMITS,
+  MAX_TEST_FILES,
+  MAX_THREAD_FILE_BYTES,
+} from "./config.ts";
 import type { GhFile } from "./files.ts";
-import type { GithubClient } from "./github.ts";
+import { type GithubClient, GithubError } from "./github.ts";
+import { isTestFile, selectSpec, type ThreadFacts } from "./thread.ts";
 import { computeVerdict, type GhReview, verdictSummary, verdictTitle } from "./verdict.ts";
 
 export type RunInput = {
@@ -24,7 +31,7 @@ type GhPull = {
   state?: string;
   changed_files: number;
   head: { sha: string; ref: string; repo?: { full_name?: string } | null };
-  base: { ref: string };
+  base: { ref: string; sha?: string };
   user: { login: string };
 };
 
@@ -123,6 +130,102 @@ async function readCommits(
   return facts;
 }
 
+type GhContent = { type?: string; encoding?: string; content?: string; size?: number };
+type GhTree = {
+  truncated?: boolean;
+  tree?: { path?: string; type?: string; sha?: string; size?: number }[];
+};
+
+const decode = (content: GhContent): string | undefined =>
+  content.encoding === "base64" && typeof content.content === "string"
+    ? Buffer.from(content.content, "base64").toString("utf8")
+    : undefined;
+
+// One file at a ref through the contents API; undefined when it does not exist there.
+// `null` means it exists but cannot be read as text.
+async function readFileAt(
+  client: GithubClient,
+  repo: string,
+  path: string,
+  ref: string,
+): Promise<string | undefined | null> {
+  try {
+    const got = await client.rest<GhContent | undefined>(
+      "GET",
+      `/repos/${repo}/contents/${path}?ref=${encodeURIComponent(ref)}`,
+    );
+    if (got === undefined || got.type !== "file") return null;
+    if ((got.size ?? 0) > MAX_THREAD_FILE_BYTES) return null;
+    return decode(got) ?? null;
+  } catch (error) {
+    if (error instanceof GithubError && error.status === 404) return undefined;
+    throw error;
+  }
+}
+
+// The thread's files (F2.3), read as data only: the spec at the head and at the base, and
+// every test file at the head from the recursive tree. Nothing is read unless the bot
+// commits name a docs/specs/<id>.md.
+async function readThread(
+  client: GithubClient,
+  repo: string,
+  commits: CommitFacts[],
+  headSha: string,
+  baseRef: string,
+): Promise<ThreadFacts | undefined> {
+  const selected = selectSpec(commits, BOT_LOGIN);
+  if (selected.kind !== "spec") return undefined;
+  const facts: ThreadFacts = {
+    specHead: undefined,
+    specBase: undefined,
+    testFiles: [],
+    problems: [],
+  };
+  const head = await readFileAt(client, repo, selected.path, headSha);
+  if (head === null) facts.problems.push(`${selected.path} cannot be read at the head`);
+  else facts.specHead = head;
+  const base = await readFileAt(client, repo, selected.path, baseRef);
+  if (base === null) facts.problems.push(`${selected.path} cannot be read at the base`);
+  else facts.specBase = base;
+
+  const tree = await client.rest<GhTree | undefined>(
+    "GET",
+    `/repos/${repo}/git/trees/${headSha}?recursive=1`,
+  );
+  if (!tree || !Array.isArray(tree.tree)) {
+    facts.problems.push("the file tree could not be read");
+    return facts;
+  }
+  if (tree.truncated === true) {
+    facts.problems.push("the file tree is truncated, so the tests cannot all be read");
+    return facts;
+  }
+  const tests = tree.tree.filter(
+    (e) => e.type === "blob" && typeof e.path === "string" && isTestFile(e.path),
+  );
+  if (tests.length > MAX_TEST_FILES) {
+    facts.problems.push(
+      `${tests.length} test files (more than ${MAX_TEST_FILES}); they are not read`,
+    );
+    return facts;
+  }
+  for (const entry of tests) {
+    const path = String(entry.path);
+    if ((entry.size ?? 0) > MAX_THREAD_FILE_BYTES) {
+      facts.problems.push(`${path} is too large to read`);
+      continue;
+    }
+    const blob = await client.rest<GhContent | undefined>(
+      "GET",
+      `/repos/${repo}/git/blobs/${entry.sha}`,
+    );
+    const text = blob === undefined ? undefined : decode(blob);
+    if (text === undefined) facts.problems.push(`${path} cannot be read`);
+    else facts.testFiles.push({ path, text });
+  }
+  return facts;
+}
+
 type Judged = { pull: GhPull; verdict: ReturnType<typeof computeVerdict> };
 
 // Reads one PR and computes its verdict. No writes.
@@ -136,6 +239,13 @@ async function evaluate(
   const files = await client.paginate<GhFile>(`/repos/${repo}/pulls/${pullNumber}/files`);
   const reviews = await client.paginate<GhReview>(`/repos/${repo}/pulls/${pullNumber}/reviews`);
   const commits = await readCommits(client, repo, pullNumber);
+  const thread = await readThread(
+    client,
+    repo,
+    commits,
+    pull.head.sha,
+    pull.base?.sha ?? pull.base?.ref ?? "",
+  );
   const verdict = computeVerdict({
     number: pull.number,
     headSha: pull.head.sha,
@@ -145,6 +255,7 @@ async function evaluate(
     changedFiles: pull.changed_files,
     reviews,
     commits,
+    thread,
     ownership: input.ownership,
     codeOwners: parseCodeOwners(input.codeOwnersText),
     botLogin: BOT_LOGIN,
