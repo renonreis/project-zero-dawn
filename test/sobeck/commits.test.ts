@@ -169,3 +169,47 @@ test("commits: CRLF messages parse the same", () => {
   c.message = botMessage("hephaestus").replaceAll("\n", "\r\n");
   assert.match(judge([c]).reasons.join("\n"), /1 bot commit\(s\) inside/);
 });
+
+test("commits: a bot commit by aether or poseidon on a prompt is owned, and the PR is yellow", () => {
+  for (const fn of ["aether", "poseidon"]) {
+    const v = computeVerdict(
+      facts({
+        author: BOT,
+        headBranch: `zd/${fn}/prompt-fix`,
+        files: [file("prompts/stages/develop.md")],
+        commits: [botCommit(fn, ["prompts/stages/develop.md"], sha(1))],
+      }),
+    );
+    assert.equal(v.lane, "yellow", fn);
+    assert.doesNotMatch(v.reasons.join("\n"), /outside the files/, fn);
+    assert.match(v.reasons.join("\n"), /1 bot commit\(s\) inside/, fn);
+  }
+});
+
+test("commits: a bot commit by a function that does not own prompts is still red", () => {
+  const v = computeVerdict(
+    facts({
+      author: BOT,
+      headBranch: "zd/hephaestus/prompt-fix",
+      files: [file("prompts/stages/develop.md")],
+      commits: [botCommit("hephaestus", ["prompts/stages/develop.md"], sha(1))],
+    }),
+  );
+  assert.equal(v.lane, "red");
+  assert.match(v.reasons.join("\n"), /outside the files hephaestus owns/);
+});
+
+test("commits: the review prompt and routing stay red even for their owners", () => {
+  for (const path of ["prompts/stages/review.md", "prompts/stages/routing.json"]) {
+    const v = computeVerdict(
+      facts({
+        author: BOT,
+        headBranch: "zd/poseidon/prompt-fix",
+        files: [file(path)],
+        commits: [botCommit("poseidon", [path], sha(1))],
+      }),
+    );
+    assert.equal(v.lane, "red", path);
+    assert.doesNotMatch(v.reasons.join("\n"), /outside the files/, path);
+  }
+});

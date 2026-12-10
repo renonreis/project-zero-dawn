@@ -158,19 +158,76 @@ test("promotion: after a demotion the proposal is effective + 1, never file + 1"
   );
 });
 
-test("promotion: yellow 2 to 3 and green 2 to 3 are never proposed", () => {
-  const r = run({
-    levels: levels(2, 2),
-    prs: [...batch(40, 20, "green"), ...batch(40, 20, "yellow")],
-  });
-  assert.equal(yellow(r)?.qualifies, false);
-  assert.equal(yellow(r)?.target, undefined);
-  assert.equal(green(r)?.qualifies, false);
-  // Yellow at 3 in the file: still nothing.
-  assert.equal(
-    yellow(run({ levels: levels(2, 3), prs: batch(40, 20, "yellow") }))?.qualifies,
-    false,
+test("promotion: green never moves past 2, with or without the yellow switch", () => {
+  for (const yellowAutoEnabled of [true, false]) {
+    const r = run({
+      levels: levels(2, 2),
+      prs: [...batch(40, 20, "green"), ...batch(40, 20, "yellow")],
+      yellowAutoEnabled,
+    });
+    assert.equal(green(r)?.qualifies, false);
+    assert.equal(green(r)?.target, undefined);
+    assert.match(green(r)?.reasons.join(";") ?? "", /effective level is 2: no legal move up/);
+  }
+});
+
+test("promotion: yellow 2 to 3 needs 20 mature yellow PRs, and the switch on", () => {
+  const at2 = { levels: levels(2, 2), yellowAutoEnabled: true };
+  const no19 = yellow(run({ ...at2, prs: batch(19, 20, "yellow") }));
+  assert.equal(no19?.qualifies, false);
+  assert.match(no19?.reasons.join(";") ?? "", /19 agent PR/);
+  const ok = yellow(run({ ...at2, prs: batch(20, 20, "yellow") }));
+  assert.equal(ok?.qualifies, true);
+  assert.equal(ok?.effectiveLevel, 2);
+  assert.equal(ok?.target, 3);
+  assert.equal(ok?.noop, false);
+  // The real switch is on, so the default offers the move too.
+  assert.equal(yellow(run({ levels: levels(2, 2), prs: batch(20, 20, "yellow") }))?.target, 3);
+});
+
+test("promotion: yellow 2 to 3 is not offered while the switch is off", () => {
+  const r = yellow(
+    run({ levels: levels(2, 2), prs: batch(40, 20, "yellow"), yellowAutoEnabled: false }),
   );
+  assert.equal(r?.qualifies, false);
+  assert.equal(r?.target, undefined);
+  assert.match(r?.reasons.join(";") ?? "", /switched off/);
+});
+
+test("promotion: yellow 2 to 3 keeps the revert, escape and suspect blocks, and the green PRs do not count", () => {
+  const at2 = { levels: levels(2, 2), yellowAutoEnabled: true };
+  const mixed = run({ ...at2, prs: [...batch(40, 20, "green"), ...batch(10, 20, "yellow")] });
+  assert.equal(yellow(mixed)?.qualifies, false);
+  const reverted = run({
+    ...at2,
+    prs: batch(20, 20, "yellow"),
+    incidents: {
+      ok: true,
+      incidents: [{ lane: "yellow", kind: "revert", pr: 3 }],
+      green: 0,
+      yellow: 0,
+    },
+  });
+  assert.equal(yellow(reverted)?.qualifies, false);
+  assert.match(yellow(reverted)?.reasons.join(";") ?? "", /#3/);
+});
+
+test("promotion: yellow at 3 has no move up, and a yellow demoted to 2 offers 3 as a no-op", () => {
+  const at3 = yellow(
+    run({ levels: levels(2, 3), prs: batch(40, 20, "yellow"), yellowAutoEnabled: true }),
+  );
+  assert.equal(at3?.qualifies, false);
+  const demoted = yellow(
+    run({
+      levels: levels(2, 3),
+      prs: batch(20, 20, "yellow"),
+      incidents: { ok: true, incidents: [], green: 0, yellow: 1 },
+      yellowAutoEnabled: true,
+    }),
+  );
+  assert.equal(demoted?.effectiveLevel, 2);
+  assert.equal(demoted?.target, 3);
+  assert.equal(demoted?.noop, true);
 });
 
 test("promotion: yellow 1 to 2 is proposed", () => {

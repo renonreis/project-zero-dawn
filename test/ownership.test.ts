@@ -19,19 +19,25 @@ test("ownership: the map loads", () => {
   assert.equal(realOwnership.ok, true);
 });
 
-test("ownership: the sets are disjoint", () => {
+// One path may have two owners: poseidon and aether both own prompts/** (the audit and
+// sync functions of the JSM workflow). Every other glob belongs to one function only.
+const SHARED = new Map([["prompts/**", ["poseidon", "aether"]]]);
+
+test("ownership: the sets are disjoint, except for the shared globs", () => {
   for (const [name, globs] of Object.entries(map.functions)) {
     for (const glob of globs) {
       const owners = fns.filter((f) => ownsPath(realOwnership, f, sample(glob)));
-      assert.deepEqual(owners, [name], `${glob} must belong to ${name} only`);
+      assert.deepEqual(
+        owners,
+        SHARED.get(glob) ?? [name],
+        `${glob} must belong to its owners only`,
+      );
     }
   }
 });
 
 test("ownership: control paths and docs of record belong to nobody", () => {
   for (const path of [
-    "prompts/stages/develop.md",
-    "prompts/x.md",
     "skills/a/SKILL.md",
     "docs/scope/scope.md",
     "docs/architecture/slice-2.md",
@@ -50,7 +56,7 @@ test("ownership: control paths and docs of record belong to nobody", () => {
     );
   }
   for (const glob of Object.values(map.functions).flat()) {
-    for (const top of ["prompts/", "skills/", "docs/scope/", "docs/architecture/"]) {
+    for (const top of ["skills/", "docs/scope/", "docs/architecture/"]) {
       assert.ok(!glob.startsWith(top), `${glob} covers ${top}`);
     }
   }
@@ -136,4 +142,14 @@ test("ownership: an unreadable or invalid map owns nothing", () => {
     assert.equal(ownsPath(load, "hephaestus", "src/a.ts"), false, text);
   }
   assert.equal(parseOwnership('{"version":1,"functions":{}}').ok, true);
+});
+
+test("ownership: prompts/** belongs to poseidon and aether, and to nobody else", () => {
+  for (const path of ["prompts/stages/develop.md", "prompts/x.md"]) {
+    assert.deepEqual(
+      fns.filter((f) => ownsPath(realOwnership, f, path)),
+      ["poseidon", "aether"],
+      path,
+    );
+  }
 });

@@ -279,6 +279,44 @@ test("run: a green change that passes opens a PR as the bot, with main's hooks",
   assert.equal(f.logs[0]?.phase, "started");
 });
 
+test("run: a yellow PR is reviewed by its own run; a review that throws leaves pr_opened", async () => {
+  const yellowTask = (): Task => {
+    const r = validateTask({ ...TASK, lane: "yellow" });
+    assert.ok(r.ok);
+    return r.task;
+  };
+  const yellow = {
+    diff: "M\0prompts/stages/develop.md\0",
+    patch: "+++ b/prompts/stages/develop.md\n+x\n",
+  };
+  const f = fake(yellow);
+  const asked: number[] = [];
+  f.deps.reviewPr = async (a) => {
+    asked.push(a.pr);
+    return { outputTokens: 5, usageLimit: false, states: ["review/opus: success"], errors: [] };
+  };
+  assert.equal(await runTask(yellowTask(), withPolicy(PATHS), f.deps), "pr_opened");
+  assert.deepEqual(asked, [9]);
+  const final = f.logs.find((l) => l.phase === "final");
+  assert.match(String(final?.review), /review of #9/);
+  assert.equal(((final?.tokens ?? {}) as { output: number }).output, 3 + 5);
+
+  const broken = fake(yellow);
+  broken.deps.reviewPr = async () => {
+    throw new Error("boom");
+  };
+  assert.equal(await runTask(yellowTask(), withPolicy(PATHS), broken.deps), "pr_opened");
+
+  // A green PR is not reviewed.
+  const green = fake();
+  green.deps.reviewPr = async (a) => {
+    asked.push(a.pr);
+    return { outputTokens: 0, usageLimit: false, states: [], errors: [] };
+  };
+  await runTask(task(), withPolicy(PATHS), green.deps);
+  assert.deepEqual(asked, [9]);
+});
+
 test("run: a change above the task lane stops before any done-when command runs", async () => {
   const f = fake({ diff: "M\0.github/CODEOWNERS\0" });
   assert.equal(await runTask(task(), withPolicy(PATHS), f.deps), "lane_exceeded");

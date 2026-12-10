@@ -581,6 +581,34 @@ test("review: a usage limit posts no status; the head moving posts nothing", asy
   assert.ok(out3.errors.some((e) => /moved while it was read/.test(e)));
 });
 
+test("review: the outcome reports the output tokens and a usage limit", async () => {
+  const f = fake();
+  const out = await go(f);
+  assert.equal(out.outputTokens, 10);
+  assert.equal(out.usageLimit, false);
+  const limited = await go(fake({ usageLimit: true }));
+  assert.equal(limited.usageLimit, true);
+});
+
+test("review: a caller's lower token cap ends the session with a failure status", async () => {
+  const f = fake();
+  const out = await runReview(
+    { repo: REPO, pr: 5, again: false, maxOutputTokens: 5 },
+    PATHS,
+    f.deps,
+  );
+  assert.deepEqual(
+    f.statuses().map((s) => [s.context, s.state]),
+    [["review/opus", "failure"]],
+  );
+  assert.match(f.statuses()[0]?.description ?? "", /review incomplete: output tokens/);
+  assert.equal(out.outputTokens, 10);
+  // No budget left: no session can spend anything.
+  const none = fake();
+  await runReview({ repo: REPO, pr: 5, again: false, maxOutputTokens: 0 }, PATHS, none.deps);
+  assert.match(none.statuses()[0]?.description ?? "", /review incomplete: output tokens/);
+});
+
 test("review: a file list that is not whole fails closed", async () => {
   const f = fake({ files: 3000 });
   await go(f);
