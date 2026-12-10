@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "reviewers": {
+    "opus": {
+      "found": 6,
+      "bugs": 6,
+      "falseBlocks": 0,
+      "clean": 4
+    },
+    "sonnet": {
+      "found": 6,
+      "bugs": 6,
+      "falseBlocks": 0,
+      "clean": 4
+    }
+  }
+}
