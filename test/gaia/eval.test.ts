@@ -65,6 +65,7 @@ type FakeOpts = {
   prHead?: string; // what the API says
   fetched?: string; // what FETCH_HEAD resolves to
   prState?: string;
+  baselineSha?: string; // newest commit that touched evals/baseline.json
   changed?: string; // `git diff --name-only` for flow.ts and schemas.ts
   fail?: (cmd: string, args: string[]) => boolean;
 };
@@ -99,6 +100,8 @@ function fake(opts: FakeOpts = {}) {
     const show = /^show origin\/main:evals\/(.+)\.json$/.exec(line);
     if (cmd === "git" && show) return ok(taskJson(show[1] ?? ""));
     if (cmd === "git" && line === "rev-parse FETCH_HEAD") return ok(`${opts.fetched ?? HEAD}\n`);
+    if (cmd === "git" && line.startsWith("log -1 --format=%H origin/main"))
+      return ok(opts.baselineSha === undefined ? "" : `${opts.baselineSha}\n`);
     if (cmd === "git" && line === "rev-parse origin/main") return ok(`${MAIN}\n`);
     if (cmd === "git" && line.startsWith("diff --name-only")) return ok(opts.changed ?? "");
     if (cmd === "gh") return ok("https://github.com/o/r/pull/20\n");
@@ -577,4 +580,38 @@ test("routing in the candidate: a flow.ts or schemas.ts change keeps the note", 
   const { seen, post } = await realEval({ "src/gaia/schemas.ts": "// pr schemas\n" });
   assert.equal(seen[0]?.flow, "// main flow\n");
   assert.match(post.description, /not exercised/);
+});
+
+test("suite record: a run against main appends one structured record through the run log", async () => {
+  const f = fake({
+    baseline: BASE,
+    baselineSha: "9".repeat(40),
+    outcomes: { "eval-b": { outcome: "stage_failed" } },
+  });
+  await runEval({ repo: REPO, updateBaseline: false }, PATHS, f.deps);
+  const suites = f.logs.filter((r) => r.phase === "suite");
+  assert.equal(suites.length, 1);
+  assert.deepEqual(suites[0], {
+    kind: "eval",
+    phase: "suite",
+    subject: "main",
+    sha: MAIN,
+    baselineSha: "9".repeat(40),
+    at: "2026-12-10T10:00:00.000Z",
+    comparisons: [
+      { id: "eval-a", verdict: "ok" },
+      { id: "eval-b", verdict: "regression" },
+    ],
+  });
+  assert.ok(f.gitLines().includes("log -1 --format=%H origin/main -- evals/baseline.json"));
+  // Without a baseline commit the field is left out; the record is still written.
+  const bare = fake({ baseline: BASE });
+  await runEval({ repo: REPO, updateBaseline: false }, PATHS, bare.deps);
+  assert.equal(bare.logs.find((r) => r.phase === "suite")?.baselineSha, undefined);
+});
+
+test("suite record: a run against a PR writes none", async () => {
+  const f = fake({ baseline: BASE });
+  await runEval({ repo: REPO, pr: 5, updateBaseline: false }, PATHS, f.deps);
+  assert.equal(f.logs.filter((r) => r.phase === "suite").length, 0);
 });
