@@ -3,6 +3,7 @@
   "lanes": {
     "red": {
       "paths": ["policy/**", "src/policy/**", "src/sobeck/**", "src/hooks/**", "src/githooks/**", "src/gaia/**", "src/ruleset/**", "src/report/**", "src/queue/**", "evals/**",
+                "prompts/stages/review.md", "prompts/stages/routing.json",
                 "githooks/**", "**/.claude/**", ".github/**", "**/AGENTS.md", "**/CLAUDE.md",
                 "package.json", "package-lock.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".pnpmfile.*", "tsconfig*.json", "biome.json*", ".npmrc", ".nvmrc",
                 ".node-version", ".gitattributes", ".tool-versions", ".gitmodules", ".mcp.json", "**/CLAUDE.local.md", ".husky/**",
@@ -12,5 +13,6 @@
     "yellow": { "paths": ["prompts/**", "skills/**"], "content": [] },
     "green":  { "paths": ["docs/**", "test/**", "**/*.md"], "content": [] }
   },
-  "evalGate": { "paths": ["prompts/**", "skills/**", "src/gaia/flow.ts", "src/gaia/schemas.ts", "evals/**"] }
+  "evalGate": { "paths": ["prompts/**", "skills/**", "src/gaia/flow.ts", "src/gaia/schemas.ts", "evals/**"] },
+  "yellowTriggers": { "dependencyManifests": ["**/package.json"], "publicApi": [] }
 }

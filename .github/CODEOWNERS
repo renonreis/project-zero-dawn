@@ -12,6 +12,8 @@ src/ruleset/** @renonreis
 src/report/** @renonreis
 src/queue/** @renonreis
 evals/** @renonreis
+prompts/stages/review.md @renonreis
+prompts/stages/routing.json @renonreis
 githooks/** @renonreis
 **/.claude/** @renonreis
 .github/** @renonreis

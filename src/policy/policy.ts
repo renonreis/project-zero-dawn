@@ -10,7 +10,15 @@ export type ContentPattern = { source: string; regex: RegExp };
 export type LanePolicy = { paths: Glob[]; content: ContentPattern[] };
 // `evalGate`: paths whose change needs a passing `eval` commit status (F3.3). Empty when
 // the key is missing.
-export type Policy = { version: 1; lanes: Record<Lane, LanePolicy>; evalGate: Glob[] };
+// `yellowTriggers` (F4.3): manifests whose new dependencies, and files whose new exports,
+// raise a PR to at least yellow. Both lists are empty when the key is missing.
+export type YellowTriggers = { dependencyManifests: Glob[]; publicApi: Glob[] };
+export type Policy = {
+  version: 1;
+  lanes: Record<Lane, LanePolicy>;
+  evalGate: Glob[];
+  yellowTriggers: YellowTriggers;
+};
 
 // A loaded policy, or the reason it could not be loaded. Lane functions take this
 // so that a broken policy fails closed (red) instead of throwing.
@@ -56,7 +64,17 @@ export function parsePolicy(text: string): PolicyLoad {
       if (!gatePaths) return fail('"evalGate": "paths" must be a list of strings');
       evalGate = gatePaths.map(compileGlob);
     }
-    return { ok: true, policy: { version: 1, lanes, evalGate } };
+    const yellowTriggers: YellowTriggers = { dependencyManifests: [], publicApi: [] };
+    if (data.yellowTriggers !== undefined) {
+      const raw = data.yellowTriggers;
+      if (!isRecord(raw)) return fail('"yellowTriggers" must be an object');
+      for (const key of ["dependencyManifests", "publicApi"] as const) {
+        const list = stringList(raw[key]);
+        if (!list) return fail(`"yellowTriggers": "${key}" must be a list of strings`);
+        yellowTriggers[key] = list.map(compileGlob);
+      }
+    }
+    return { ok: true, policy: { version: 1, lanes, evalGate, yellowTriggers } };
   } catch (error) {
     return fail(error instanceof Error ? error.message : String(error));
   }
