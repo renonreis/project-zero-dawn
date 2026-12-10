@@ -89,7 +89,8 @@ export type IncidentRead =
   | { ok: false; reasons: string[] };
 
 // The demotion result names its incidents in its reasons, as
-// `<lane> demoted by <n> (revert of PR #12, reverted PR #13, escape PR #14 of PR #12)`.
+// `<lane> demoted by <n> (revert of PR #12, reverted PR #13, escape PR #14 of PR #12,
+// main-break #15 (green))`. A main-break (main failed right after a bot PR merged) is a revert here.
 // The count must match what the list gives, or the whole read is refused.
 export function incidentsFromDemotion(result: DemotionResult): IncidentRead {
   if (!result.ok) return { ok: false, reasons: result.reasons };
@@ -101,10 +102,11 @@ export function incidentsFromDemotion(result: DemotionResult): IncidentRead {
     let found = 0;
     for (const item of (m[3] ?? "").split(", ")) {
       const revert = /^(?:revert of PR|reverted PR) #(\d+)$/.exec(item);
+      const broke = /^main-break #(\d+) \((?:green|yellow)\)$/.exec(item);
       const escaped = /^escape PR #\d+ of PR #(\d+)$/.exec(item);
-      const hit = revert ?? escaped;
+      const hit = revert ?? broke ?? escaped;
       if (!hit?.[1]) return { ok: false, reasons: [`unreadable demotion reason: ${reason}`] };
-      incidents.push({ lane, kind: revert ? "revert" : "escape", pr: Number(hit[1]) });
+      incidents.push({ lane, kind: revert || broke ? "revert" : "escape", pr: Number(hit[1]) });
       found++;
     }
     if (found !== Number(m[2])) {

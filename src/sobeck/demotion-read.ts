@@ -12,6 +12,7 @@ import {
   type RevertCommit,
 } from "./demotion.ts";
 import type { GithubClient } from "./github.ts";
+import { commitDate, type ListedCommit, readMainBreaks, readPushRuns } from "./main-breaks.ts";
 
 type GhPullRef = {
   number: number;
@@ -182,15 +183,11 @@ async function windowStart(
 async function revertCommits(
   client: GithubClient,
   repo: string,
-  base: string,
-  since: string,
+  commits: ListedCommit[],
 ): Promise<RevertCommit[]> {
-  const commits = await client.paginate<GhListedCommit>(
-    `/repos/${repo}/commits?sha=${encodeURIComponent(base)}&since=${encodeURIComponent(since)}`,
-  );
   const out: RevertCommit[] = [];
   for (const c of commits) {
-    const date = c.commit?.committer?.date ?? c.commit?.author?.date ?? "";
+    const date = commitDate(c);
     const message = c.commit?.message ?? "";
     for (const m of message.matchAll(/This reverts commit ([0-9a-f]{7,40})/gi)) {
       const target = String(m[1]);
@@ -226,10 +223,30 @@ export async function readDemotions(
       start === undefined
         ? new Map<number, LabelEvent[]>()
         : await ownerLabelEvents(client, repo, start, owners);
+    // One read of the base branch's commits since the window start, shared by two signals.
+    const commits =
+      start === undefined
+        ? []
+        : await client.paginate<ListedCommit>(
+            `/repos/${repo}/commits?sha=${encodeURIComponent(base)}&since=${encodeURIComponent(start)}`,
+          );
+    const breaks =
+      start === undefined
+        ? { breaks: [], notes: [] }
+        : await readMainBreaks(
+            client,
+            repo,
+            commits,
+            () => readPushRuns(client, repo, base, start),
+            (sha) => laneAt(client, repo, sha),
+            (date) => !Number.isNaN(Date.parse(date)) && Date.parse(date) > Date.parse(start),
+          );
     const facts: DemotionFacts = {
       codeOwners,
       windowStart: start,
-      revertCommits: start === undefined ? [] : await revertCommits(client, repo, base, start),
+      revertCommits: await revertCommits(client, repo, commits),
+      mainBreaks: breaks.breaks,
+      mainBreakNotes: breaks.notes,
       reverted: await labelled(client, repo, "reverted", byIssue, codeOwners),
       escaped: await labelled(client, repo, "escaped-bug", byIssue, codeOwners),
     };

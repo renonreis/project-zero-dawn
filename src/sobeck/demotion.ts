@@ -31,10 +31,20 @@ export type RevertCommit = {
   pull: { number: number; lane: string | undefined } | undefined; // undefined: maps to no PR
 };
 
+// A commit on the base branch whose `checks` run failed right after its parent's passed,
+// and that a bot PR merged. `pull` is undefined when a bot commit maps to no merged PR.
+export type MainBreak = {
+  date: string;
+  sha: string;
+  pull: { number: number; lane: string | undefined } | undefined;
+};
+
 export type DemotionFacts = {
   codeOwners: string[];
   windowStart: string | undefined; // date of the last commit that touched policy/levels.json
   revertCommits: RevertCommit[];
+  mainBreaks?: MainBreak[]; // absent means none
+  mainBreakNotes?: string[]; // commits that were skipped, and why (shown, never demoting)
   reverted: LabelledPr[]; // PRs found by label `reverted`
   escaped: LabelledPr[]; // PRs found by label `escaped-bug`
 };
@@ -78,12 +88,18 @@ export function computeDemotions(facts: DemotionFacts): DemotionResult {
     const seenReverts = new Set<number>();
     const seenEscapes = new Set<number>();
     const problems: string[] = [];
-    const add = (kind: string, pr: number, lane: string | undefined, seen: Set<number>) => {
+    const add = (
+      kind: string,
+      pr: number,
+      lane: string | undefined,
+      seen: Set<number>,
+      label = `${kind} #${pr}`,
+    ) => {
       if (lane === undefined) {
         problems.push(`${kind} #${pr} has no SOBECK verdict lane`);
       } else if (!seen.has(pr)) {
         seen.add(pr);
-        lanes[lane]?.push(`${kind} #${pr}`); // red (and anything unknown) has no level
+        lanes[lane]?.push(label); // red (and anything unknown) has no level
       }
     };
 
@@ -94,6 +110,16 @@ export function computeDemotions(facts: DemotionFacts): DemotionResult {
         continue;
       }
       add("revert of PR", c.pull.number, c.pull.lane, seenReverts);
+    }
+    // A PR that was reverted and also broke main is already in `seenReverts`: it counts once.
+    for (const b of facts.mainBreaks ?? []) {
+      if (!later(b.date, start)) continue;
+      if (b.pull === undefined) {
+        problems.push(`main broke at ${b.sha} and maps to no PR`);
+        continue;
+      }
+      const lane = b.pull.lane;
+      add("main-break", b.pull.number, lane, seenReverts, `main-break #${b.pull.number} (${lane})`);
     }
     for (const pr of facts.reverted) {
       const at = ownerLabelledAt(pr.events, "reverted", facts.codeOwners);
@@ -113,6 +139,7 @@ export function computeDemotions(facts: DemotionFacts): DemotionResult {
     const reasons = Object.entries(lanes)
       .filter(([, found]) => found.length > 0)
       .map(([lane, found]) => `${lane} demoted by ${found.length} (${found.join(", ")})`);
+    reasons.push(...(facts.mainBreakNotes ?? []));
     return {
       ok: true,
       green: lanes.green?.length ?? 0,
