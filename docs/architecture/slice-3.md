@@ -44,6 +44,11 @@ The **effective level** is `max(1, fileLevel − demotions)`. SOBECK computes it
   - A commit on `main` whose body has `This reverts commit <sha>`, mapped to its PR with `GET /commits/{sha}/pulls`.
   - Or a PR that a code owner labelled `reverted`, for fix-forwards and rebased SHAs.
 - **Escape.** A PR that a code owner labelled `escaped-bug` and whose body says `Escape-of: #<n>`.
+- **Main break.** A strong signal that needs no label. A commit on `main` breaks it when its newest `checks` push run concluded `failure` and its first parent's newest run concluded `success`. The newest run of a SHA is the one with the latest `created_at`, then the highest `run_attempt`, and it counts only when completed.
+  - SOBECK reads every commit on the base branch since the window start. It reads the runs in bulk, from `GET /actions/workflows/checks.yml/runs?branch=<base>&event=push&created=>=<window start - 1 day>`, a few paginated calls for the whole window (the extra day gives the first commit its parent's run). Then it maps a breaking commit to its merged PR with `GET /commits/{sha}/pulls`. It counts only when that PR's author is the bot. The lane comes from the `sobeck-gate` verdict on that PR's head SHA, as for reverts.
+  - **Skipped, not failed.** A commit whose `checks` run is missing or not completed (the next verdict sees it). A commit whose parent has no completed run: nothing can be attributed, so the verdict logs a reason.
+  - **Fail closed.** Any request failure, more than `MAX_MAIN_COMMITS = 1000` commits in the window, ten full pages of runs (the list may be cut), a 403 or 404 from the runs endpoint ("cannot read Actions runs (needs actions: read)"), a breaking bot commit that maps to no merged PR, or an unknown lane.
+  - A PR counts once, even if it also has a revert. The reason reads `main-break #<n> (<lane>)`, and `src/report` counts it as a revert.
 - **Who applied a label.** This is read from the issue-events API.
   - A label counts if a code owner ever applied it.
   - A removal counts only if a code owner made it, so the bot cannot unlabel its way up.
@@ -193,6 +198,8 @@ The default caps live in `~/.zero-dawn/config.json`, which the engineer owns and
 `pnpm gaia clean`, which removes kept worktrees with the engineer's `--yes`, is deferred to slice 4.
 
 ## Engineer decisions (2026-12-10)
+
+Strong escape signals were chosen on 2026-12-10: reverts and "`main` broke right after a bot PR merged". Suspect signals (the candidates in decision 2) follow later.
 
 1. **A6 window.** Each of the 20 PRs must have been merged at least 14 days ago, with no revert or escape linked to it.
 2. **Escapes.** For now, only a code owner's `escaped-bug` label with `Escape-of: #<n>` counts. A code owner's `reverted` label is the fallback for undetected reverts. **To revisit:** the engineer expects better signals that do not depend on manual labelling, so this comes back before promotions start mattering. Candidates:
