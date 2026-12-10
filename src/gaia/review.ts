@@ -55,7 +55,15 @@ export type ReviewDeps = {
   rmTmp: (path: string) => void;
 };
 
-export type ReviewOptions = { repo: string; pr: number; again: boolean };
+// `maxOutputTokens` and `maxWallMs` lower the caps of the whole call (all reviewers together)
+// for a caller that has less left than REVIEW_CAPS, such as a GAIA run or the night loop.
+export type ReviewOptions = {
+  repo: string;
+  pr: number;
+  again: boolean;
+  maxOutputTokens?: number;
+  maxWallMs?: number;
+};
 
 export type ReviewerResult = {
   reviewer: Reviewer;
@@ -73,6 +81,8 @@ export type ReviewOutcome = {
   skipped: Reviewer[]; // already had a status from the bot on this SHA
   commentPosted: boolean;
   errors: string[];
+  outputTokens: number; // spent by every session of the call
+  usageLimit: boolean; // a session hit the usage limit; no status was posted for it
 };
 
 // ---- pure helpers ----
@@ -202,6 +212,8 @@ export async function runReview(
     skipped: [],
     commentPosted: false,
     errors: [],
+    outputTokens: 0,
+    usageLimit: false,
   };
   if (!Number.isInteger(pr) || pr <= 0) {
     out.errors.push("--pr needs a PR number");
@@ -384,9 +396,14 @@ export async function runReview(
           cwd: tree,
         });
         const routing = loadRouting(paths.control, deps.flow);
+        const callDeadline =
+          options.maxWallMs === undefined
+            ? undefined
+            : deps.flow.now().getTime() + options.maxWallMs;
         for (const reviewer of todo) {
           const model = routing.stages[REVIEW_ROUTES[reviewer]];
           if (model === undefined) throw new Error(`no model routed for review-${reviewer}`);
+          const spent = { output: 0 };
           const got = await session(deps, paths, {
             pr,
             head,
@@ -395,11 +412,25 @@ export async function runReview(
             prompt,
             tree,
             diffPaths,
+            spent,
+            maxOutputTokens: Math.min(
+              REVIEW_CAPS.outputTokens,
+              Math.max(0, (options.maxOutputTokens ?? Infinity) - out.outputTokens),
+            ),
+            wallMinutes: Math.min(
+              REVIEW_CAPS.wallMinutes,
+              callDeadline === undefined
+                ? Infinity
+                : Math.max(0, (callDeadline - deps.flow.now().getTime()) / 60_000),
+            ),
           });
+          out.outputTokens += spent.output;
           const context = REVIEW_CONTEXTS[reviewer];
           if (got.kind === "usage_limit") {
             // No status: a usage limit says nothing about the PR, and a later run may review it.
             out.errors.push(`${context}: usage limit; no status posted`);
+            out.usageLimit = true;
+            break; // the next reviewer would hit the same limit
           } else if (got.kind === "cap") {
             result(reviewer, "failure", `review incomplete: ${got.reason}`);
           } else if (got.kind === "invalid") {
@@ -558,10 +589,13 @@ async function session(
     prompt: string;
     tree: string;
     diffPaths: ReadonlySet<string>;
+    spent: { output: number }; // incremented as the session spends output tokens
+    maxOutputTokens: number;
+    wallMinutes: number;
   },
 ): Promise<SessionResult> {
   const { exec } = deps.flow;
-  const deadline = deps.flow.now().getTime() + REVIEW_CAPS.wallMinutes * 60_000;
+  const deadline = deps.flow.now().getTime() + a.wallMinutes * 60_000;
   const env: NodeJS.ProcessEnv = {
     ...scrubbedEnv(deps.env),
     ZD_STAGE: "review",
@@ -614,16 +648,19 @@ async function session(
         wallMs,
         onLine: (line) => {
           st = foldEvent(st, line);
-          if (outputSpent + st.usage.output > REVIEW_CAPS.outputTokens) capHit = true;
+          if (outputSpent + st.usage.output > a.maxOutputTokens) capHit = true;
           return !capHit;
         },
       });
     } catch (error) {
       errors = [`the session failed: ${clip(String(error), 200)}`];
       record(deps, a, attempt, undefined, st.usage);
+      outputSpent += st.usage.output;
+      a.spent.output += st.usage.output;
       continue;
     }
     outputSpent += st.usage.output;
+    a.spent.output += st.usage.output;
     turnsSpent += st.turns;
     if (isUsageLimit(st, ended.stderr)) {
       deps.flow.writeFile(

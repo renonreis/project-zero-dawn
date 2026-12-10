@@ -2,11 +2,13 @@
   "version": 1,
   "functions": {
     "demeter": ["docs/specs/**"],
+    "poseidon": ["prompts/**"],
     "eleuthia": [],
     "hephaestus": ["src/**"],
     "hades": [],
     "artemis": ["test/**"],
     "apollo": ["README.md", "docs/runbook/**", "docs/guides/**", "docs/glossary.md"],
+    "aether": ["prompts/**"],
     "minerva": []
   }
 }

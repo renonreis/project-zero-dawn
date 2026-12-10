@@ -20,6 +20,8 @@ export type SummaryInput = {
   inbox: InboxNote[];
   // Open suspect escapes; a string is the read error. Absent: not read.
   suspects?: Suspect[] | string;
+  // Why a PR was skipped by the night's review step (unreadable, no SOBECK verdict yet).
+  prWorkNotes?: string[];
 };
 
 const STOP_TEXT: Record<string, string> = {
@@ -134,6 +136,17 @@ export function renderSummary(input: SummaryInput): string {
   out.push("", "## New MINERVA inbox notes");
   if (input.inbox.length === 0) out.push("None.");
   else out.push(...input.inbox.map((n) => `- ${n.name}: ${n.title}`));
+
+  out.push("", "## Reviews and evals of open PRs");
+  if (night.prWork.length === 0) out.push("None.");
+  else
+    out.push(
+      ...night.prWork.map(
+        (w) =>
+          `- [#${w.pr}](https://github.com/${repo}/pull/${w.pr}) ${w.kind}: ${w.outcome}, ${w.outputTokens} output tokens`,
+      ),
+    );
+  for (const note of input.prWorkNotes ?? []) out.push(`- skipped or unclear: ${note}`);
 
   out.push("", "## Runs");
   if (night.runs.length === 0) out.push("No run started.");

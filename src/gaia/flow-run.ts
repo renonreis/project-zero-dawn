@@ -20,6 +20,7 @@ import {
   writeAllowed,
 } from "./flow.ts";
 import { botIdentityEnv } from "./github-app.ts";
+import { reviewOwnPr } from "./own-review.ts";
 import { loadRouting, type Routing } from "./routing.ts";
 import {
   backoffUntil,
@@ -179,6 +180,7 @@ export async function runFlow(
   const errorLog: string[] = []; // every stage error of the run, oldest first
   const stageRecords: string[] = []; // the run's stage records, as JSON lines
   let diagnosis: Diagnosis | undefined;
+  let reviewNote: string | undefined; // the run's review of its own yellow PR, if any
 
   const base = {
     runId,
@@ -986,6 +988,20 @@ export async function runFlow(
       stage = next;
     }
     outcome = dryRun ? "passed" : "pr_opened";
+    if (!dryRun) {
+      // A yellow PR is reviewed in the same run, within what is left of the caps. A failure
+      // here never changes the outcome.
+      const got = await reviewOwnPr(deps, paths, {
+        worktree,
+        prUrl: pr,
+        maxOutputTokens: task.caps.outputTokens - runUsage.output,
+        maxWallMs: deadline - deps.now().getTime(),
+      });
+      if (got) {
+        runUsage = { ...runUsage, output: runUsage.output + got.outputTokens };
+        reviewNote = got.note;
+      }
+    }
     return outcome;
   } catch (error) {
     if (error instanceof Stop) {
@@ -1027,6 +1043,7 @@ export async function runFlow(
       ...(failedGate ? { failedGate } : {}),
       ...(failedStage ? { failedStage } : {}),
       ...(diagnosis ? { diagnosis } : {}),
+      ...(reviewNote ? { review: reviewNote } : {}),
       pr,
       worktree,
     });

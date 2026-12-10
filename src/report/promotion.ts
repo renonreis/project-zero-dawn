@@ -3,6 +3,7 @@
 // engineer can raise autonomy, and an unclear input proposes nothing.
 
 import { effectiveLevel, fileLevel, type LevelsLoad } from "../policy/levels.ts";
+import { YELLOW_AUTO_ENABLED } from "../sobeck/config.ts";
 import { type IncidentRead, isAgentPr, laneOf, type PrFact } from "./facts.ts";
 import type { SuspectRead } from "./suspects.ts";
 
@@ -25,6 +26,9 @@ export type PromotionInput = {
   // that forgets to read them does not promote by accident.
   suspects: SuspectRead;
   prs: PrFact[]; // merged PRs of the repo; only agent PRs count
+  // Yellow 2 to 3 is offered only while SOBECK's yellow gate is on, so a promotion never
+  // points at a gate that is switched off. Defaults to the real switch; tests inject it.
+  yellowAutoEnabled?: boolean;
 };
 
 export type LanePromotion = {
@@ -72,10 +76,17 @@ function evaluateLane(input: PromotionInput, lane: PromotableLane): LanePromotio
   const demotions = lane === "green" ? incidents.green : incidents.yellow;
   result.effectiveLevel = effectiveLevel(result.fileLevel, demotions);
 
-  // The only legal moves in slice 3 are 1 to 2, green and yellow. Yellow 2 to 3 waits for
-  // slice 4's review gate, and green has no level 3.
-  if (result.effectiveLevel !== 1) {
-    return no(`effective level is ${result.effectiveLevel}: no legal move up in slice 3`);
+  // The legal moves are 1 to 2 (green and yellow) and yellow 2 to 3, the last only while
+  // the yellow gate is switched on. Green has no level 3.
+  const yellowOn = input.yellowAutoEnabled ?? YELLOW_AUTO_ENABLED;
+  const legal =
+    result.effectiveLevel === 1 || (lane === "yellow" && result.effectiveLevel === 2 && yellowOn);
+  if (!legal) {
+    return no(
+      lane === "yellow" && result.effectiveLevel === 2
+        ? "effective level is 2 and automatic yellow clearing is switched off: no legal move up"
+        : `effective level is ${result.effectiveLevel}: no legal move up`,
+    );
   }
 
   const changed = Date.parse(input.levelsChangedAt ?? "");

@@ -19,10 +19,10 @@ export const FUNCTIONS = [
 
 export const BRANCH_PATTERN = new RegExp(`^zd/(${FUNCTIONS.join("|")})/[a-z0-9][a-z0-9-]*$`);
 
-// Yellow clears alone only when its effective level is at least 3 and this is on.
-// Slice 3 never turns it on (slice 4's review gate comes first), so yellow always
-// waits for a code-owner approval, whatever the levels file says.
-export const YELLOW_AUTO_ENABLED: boolean = false;
+// Yellow clears alone only when its effective level is at least 3 and this is on. The
+// review gate (slice 4) is in place, so it is on. Yellow sits at level 2 in the levels file,
+// so it still waits for a code-owner approval until a promotion PR raises it.
+export const YELLOW_AUTO_ENABLED: boolean = true;
 
 // The levels file, and the most pages of repo events (100 each) that one demotion read
 // may take to reach the window start. More means the feed is too long to trust.
