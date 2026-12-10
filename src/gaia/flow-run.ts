@@ -59,6 +59,8 @@ type Visit = {
 };
 
 const MAX_DIFF_CHARS = 60_000;
+// Files the stage formatter rewrites after a stage (the ones Biome formats).
+const FORMATTABLE = /\.(ts|js|mjs|cjs|json)$/;
 const MAX_ERRORS_CHARS = 4_000; // "Last errors" in the diagnosis prompt
 const MAX_RECORDS_CHARS = 8_000; // "Run records" in the diagnosis prompt
 const MAX_COMMITS_CHARS = 4_000; // "Recent commits on main" in the diagnosis prompt
@@ -351,6 +353,40 @@ export async function runFlow(
     return new Stop(kind, why);
   };
 
+  // Formats the code files the stage wrote before they are committed, so a formatting slip
+  // never fails the gate and sends a retry to a stage that may not touch the file. Code
+  // does it, not the model (D2). Biome runs in the sandbox; anything it cannot fix is left
+  // for the check to report.
+  const formatChanged = () => {
+    must(exec("git", ["add", "-A", "--", ".", ":(exclude).zd"], { cwd: worktree }), "git add");
+    const names = must(
+      exec("git", ["diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z", "HEAD"], {
+        cwd: worktree,
+      }),
+      "git diff",
+    )
+      .split("\0")
+      .filter((f) => FORMATTABLE.test(f));
+    if (names.length === 0) return;
+    const r = exec(
+      "sandbox-exec",
+      [
+        "-p",
+        seatbeltProfile(worktree),
+        "pnpm",
+        "exec",
+        "biome",
+        "format",
+        "--write",
+        "--no-errors-on-unmatched",
+        "--",
+        ...names,
+      ],
+      { cwd: worktree, env: scrubbedEnv(process.env) },
+    );
+    if (r.status !== 0) log(`format: biome exited ${r.status}; the check will report it`);
+  };
+
   // Stages the diff since the last stage commit and reads it back from git.
   const stageDiff = () => {
     must(exec("git", ["add", "-A", "--", ".", ":(exclude).zd"], { cwd: worktree }), "git add");
@@ -384,6 +420,8 @@ export async function runFlow(
   };
 
   const commit = async (def: StageDef) => {
+    // After the write rules and the lane check passed, so only allowed files are touched.
+    formatChanged();
     // A dry run commits locally with the bot's identity and no token.
     const bot = dryRun
       ? { env: botIdentityEnv(scrubbedEnv(process.env)), revoke: async () => {} }
