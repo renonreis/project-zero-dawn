@@ -198,9 +198,57 @@ export function safeComment(
   ].join("\n");
 }
 
+// ---- the prompt, shared with the review eval (F4.5.4) ----
+
+// The lane table of a diff: the overall lane, then one row per path.
+export function laneTable(
+  policy: ReturnType<typeof parsePolicy>,
+  entries: Parameters<typeof withAddedLines>[0],
+  added: Parameters<typeof withAddedLines>[1],
+): string {
+  const withLines = withAddedLines(entries, added);
+  const laneRows = withLines.map((e) => {
+    const lane = laneOfDiff(policy, [e]);
+    return `${e.path}${e.previousPath ? ` (from ${e.previousPath})` : ""}: ${lane.lane}`;
+  });
+  return [`Overall lane: ${laneOfDiff(policy, withLines).lane}`, ...laneRows].join("\n");
+}
+
+// One spec block; `text` is undefined when the path is not in the PR head.
+export function specBlock(path: string, text: string | undefined): string {
+  return `<spec path="${path}">\n${text !== undefined ? clip(text, MAX_SPEC_CHARS) : "(not in the PR head)"}\n</spec>`;
+}
+
+// The whole prompt of a reviewer session. `control` is the review prompt of the control copy.
+export function buildReviewPrompt(a: {
+  control: string;
+  number: number;
+  head: string;
+  lanes: string;
+  specs: readonly string[];
+  diff: string;
+}): string {
+  return [
+    a.control.trimEnd(),
+    "",
+    `## Pull request`,
+    `Number: ${a.number}`,
+    `Head: ${a.head}`,
+    "",
+    "## Lanes",
+    `<lanes>\n${clip(a.lanes, MAX_LANE_TABLE_CHARS)}\n</lanes>`,
+    "",
+    "## Spec",
+    a.specs.length > 0 ? a.specs.join("\n") : "(no spec named)",
+    "",
+    "## Diff",
+    `<diff>\n${a.diff.length > MAX_REVIEW_DIFF_CHARS ? `${a.diff.slice(0, MAX_REVIEW_DIFF_CHARS)}\n(diff cut: ${MAX_REVIEW_DIFF_CHARS} of ${a.diff.length} characters shown)` : a.diff}\n</diff>`,
+  ].join("\n");
+}
+
 // ---- the run ----
 
-type SessionResult =
+export type SessionResult =
   | { kind: "review"; review: Review }
   | { kind: "invalid"; errors: string[] }
   | { kind: "cap"; reason: string }
@@ -374,39 +422,24 @@ export async function runReview(
           ? deps.flow.readFile(`${paths.control}/policy/risk.json`)
           : "";
         const policy = parsePolicy(policyText);
-        const withLines = withAddedLines(entries, added);
-        const laneRows = withLines.map((e) => {
-          const lane = laneOfDiff(policy, [e]);
-          return `${e.path}${e.previousPath ? ` (from ${e.previousPath})` : ""}: ${lane.lane}`;
-        });
-        const lanes = [`Overall lane: ${laneOfDiff(policy, withLines).lane}`, ...laneRows].join(
-          "\n",
-        );
+        const lanes = laneTable(policy, entries, added);
 
         const specs = [
           ...new Set(commits.flatMap((c) => [...trailerSpecs(c.commit?.message ?? "")])),
         ].slice(0, MAX_SPECS);
         const specText = specs.map((path) => {
           const shown = exec("git", ["show", `${head}:${path}`], { cwd: paths.repo });
-          return `<spec path="${path}">\n${shown.status === 0 ? clip(shown.stdout, MAX_SPEC_CHARS) : "(not in the PR head)"}\n</spec>`;
+          return specBlock(path, shown.status === 0 ? shown.stdout : undefined);
         });
 
-        const prompt = [
-          deps.flow.readFile(`${paths.control}/${REVIEW_PROMPT}`).trimEnd(),
-          "",
-          `## Pull request`,
-          `Number: ${pr}`,
-          `Head: ${head}`,
-          "",
-          "## Lanes",
-          `<lanes>\n${clip(lanes, MAX_LANE_TABLE_CHARS)}\n</lanes>`,
-          "",
-          "## Spec",
-          specText.length > 0 ? specText.join("\n") : "(no spec named)",
-          "",
-          "## Diff",
-          `<diff>\n${diff.length > MAX_REVIEW_DIFF_CHARS ? `${diff.slice(0, MAX_REVIEW_DIFF_CHARS)}\n(diff cut: ${MAX_REVIEW_DIFF_CHARS} of ${diff.length} characters shown)` : diff}\n</diff>`,
-        ].join("\n");
+        const prompt = buildReviewPrompt({
+          control: deps.flow.readFile(`${paths.control}/${REVIEW_PROMPT}`),
+          number: pr,
+          head,
+          lanes,
+          specs: specText,
+          diff,
+        });
 
         // Settings and instructions of the PR head must not load into the session.
         exec("rm", ["-rf", "--", ".claude", ".mcp.json", "CLAUDE.md", "CLAUDE.local.md"], {
@@ -431,7 +464,7 @@ export async function runReview(
           const budgetBound = (reason: string) =>
             (reason === "output tokens" && tokensLeft < REVIEW_CAPS.outputTokens) ||
             (reason === "wall time" && minutesLeft < REVIEW_CAPS.wallMinutes);
-          const got = await session(deps, paths, {
+          const got = await reviewSession(deps, paths, {
             pr,
             head,
             reviewer,
@@ -602,11 +635,14 @@ function redContentPatterns(load: ReturnType<typeof parsePolicy>): RegExp[] | un
   return policy.lanes.red.content.map((c) => c.regex);
 }
 
-// One reviewer's session, with one retry that carries the compressed errors.
-async function session(
-  deps: ReviewDeps,
+// One reviewer's session, with one retry that carries the compressed errors. With `fixture`
+// set (the review eval), its run records are `kind: "eval"`, never `kind: "review"`, so
+// nothing that reads review records counts them.
+export async function reviewSession(
+  deps: Pick<ReviewDeps, "flow" | "env">,
   paths: Paths,
   a: {
+    fixture?: string;
     pr: number;
     head: string;
     reviewer: Reviewer;
@@ -723,12 +759,26 @@ async function session(
 // One run record per session attempt. It has no `phase: "final"`, so `toFinal`, the queue
 // and `summarize` skip it.
 function record(
-  deps: ReviewDeps,
-  a: { pr: number; head: string; reviewer: Reviewer },
+  deps: Pick<ReviewDeps, "flow">,
+  a: { fixture?: string; pr: number; head: string; reviewer: Reviewer },
   attempt: number,
   review: Review | undefined,
   tokens: Usage,
 ): void {
+  if (a.fixture !== undefined) {
+    deps.flow.appendLog({
+      kind: "eval",
+      phase: "review-fixture",
+      fixture: a.fixture,
+      reviewer: a.reviewer,
+      attempt,
+      valid: review !== undefined,
+      blocking: review !== undefined && blockingCount(review) > 0,
+      tokens,
+      at: deps.flow.now().toISOString(),
+    });
+    return;
+  }
   deps.flow.appendLog({
     kind: "review",
     pr: a.pr,
