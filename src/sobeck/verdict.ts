@@ -1,12 +1,15 @@
 import { laneOfDiff } from "../policy/lane.ts";
 import type { OwnershipLoad } from "../policy/ownership.ts";
 import { LANES_BY_RISK, type Lane, type PolicyLoad } from "../policy/policy.ts";
+import { requiredReviewers } from "../policy/reviewers.ts";
 import { type CommitFacts, checkCommits } from "./commits.ts";
 import { BRANCH_PATTERN, MAX_FILES, YELLOW_AUTO_ENABLED } from "./config.ts";
 import type { EffectiveLevels } from "./demotion.ts";
 import { type EvalStatusFacts, evalGateHold, evalGateRequired } from "./eval-gate.ts";
 import { type GhFile, mapFile } from "./files.ts";
+import { type ReviewStatusFacts, reviewGateHolds } from "./review-gate.ts";
 import { judgeThread, type ThreadFacts } from "./thread.ts";
+import { checkTriggers, type ManifestReads } from "./triggers.ts";
 
 // One entry of `GET /pulls/{n}/reviews`.
 export type GhReview = {
@@ -37,7 +40,15 @@ export type PrFacts = {
   // The `eval` commit status of the head SHA, read by run.ts only when the PR touches an
   // `evalGate` path. Missing when it is needed means the PR is held.
   evalStatus?: EvalStatusFacts;
+  // The `review/<family>` statuses of the head SHA, read by run.ts only for a yellow PR.
+  reviewStatuses?: ReviewStatusFacts;
+  // The manifests the PR changes, at the base and the head (F4.3), read by run.ts only
+  // when a changed file matches `yellowTriggers.dependencyManifests`.
+  manifests?: ManifestReads;
 };
+
+// Test seam: run.ts never passes options, so the real constant decides.
+export type VerdictOptions = { yellowAutoEnabled?: boolean };
 
 export type PerFile = { path: string; lane: Lane; reason: string };
 
@@ -87,7 +98,7 @@ export function codeOwnerApproval(
   return { approved: by.length > 0, by };
 }
 
-function judge(facts: PrFacts): Verdict {
+function judge(facts: PrFacts, options: VerdictOptions): Verdict {
   const reasons: string[] = [];
   const perFile: PerFile[] = [];
   let lane: Lane = "green";
@@ -128,6 +139,25 @@ function judge(facts: PrFacts): Verdict {
   reasons.push(...found.reasons);
   perFile.push(...found.perFile);
 
+  // F4.3: dependency and public API changes make the PR at least yellow.
+  for (const t of checkTriggers(facts.policy, facts.files, facts.changedFiles, facts.manifests)) {
+    raise("yellow");
+    perFile.push({ path: t.path, lane: "yellow", reason: t.reason });
+    reasons.push(`yellow trigger: ${t.path}: ${t.reason}`);
+  }
+
+  // F4.1: who must review. A commit that cannot be classified makes the PR red.
+  const required = requiredReviewers(
+    Array.isArray(facts.commits)
+      ? facts.commits.map((c) => ({ login: c?.login, message: c?.message }))
+      : [],
+    facts.botLogin,
+  );
+  if (!required.ok) {
+    raise("red");
+    reasons.push(`review gate: required reviewers cannot be computed: ${required.reason}`);
+  }
+
   const thread = judgeThread(facts.commits, facts.botLogin, facts.thread);
   if (thread.red) raise("red");
   reasons.push(...thread.reasons);
@@ -155,13 +185,27 @@ function judge(facts: PrFacts): Verdict {
   const judged: Lane = lane as Lane; // `lane` changes inside raise(); TS cannot see it
   const { levels } = facts;
   const why = levels.reasons.length > 0 ? `demoted: ${levels.reasons.join("; ")}` : "file level";
+  // Yellow clears alone only with every condition of F4.2. The other rules (checks,
+  // ownership, thread, base branch) already made the lane red when they failed, the eval
+  // gate holds below, and run.ts holds PRs that share a head.
+  const yellowAutoEnabled = options.yellowAutoEnabled ?? YELLOW_AUTO_ENABLED;
+  const reviewHolds =
+    judged === "yellow" && required.ok
+      ? reviewGateHolds(required.reviewers, facts.reviewStatuses, facts.botLogin)
+      : [];
+  const yellowAuto =
+    judged === "yellow" &&
+    trusted &&
+    levels.yellow >= 3 &&
+    yellowAutoEnabled &&
+    reviewHolds.length === 0;
   let cleared: boolean;
   if (judged === "green" && trusted && levels.green >= 2) {
     cleared = true;
     reasons.push("green: no approval needed");
-  } else if (judged === "yellow" && levels.yellow >= 3 && YELLOW_AUTO_ENABLED) {
+  } else if (judged === "yellow" && yellowAuto) {
     cleared = true;
-    reasons.push("yellow: cleared by its autonomy level");
+    reasons.push("yellow: cleared by its autonomy level and the review gate");
   } else {
     if (judged === "green" && !trusted) {
       reasons.push("green from an untrusted author or a fork: needs approval");
@@ -169,6 +213,9 @@ function judge(facts: PrFacts): Verdict {
       reasons.push(`green at N${levels.green} (${why}): needs approval`);
     } else if (judged === "yellow") {
       reasons.push(`yellow at N${levels.yellow} (${why}): needs approval`);
+      if (!trusted) reasons.push("yellow: from an untrusted author or a fork");
+      if (!yellowAutoEnabled) reasons.push("yellow: automatic clearing is switched off");
+      reasons.push(...reviewHolds);
     }
     const approval = codeOwnerApproval(facts.reviews, facts.headSha, facts.codeOwners);
     cleared = approval.approved;
@@ -203,9 +250,9 @@ function judge(facts: PrFacts): Verdict {
 }
 
 // Pure and total: it never throws, and any surprise gives red and not cleared.
-export function computeVerdict(facts: PrFacts): Verdict {
+export function computeVerdict(facts: PrFacts, options: VerdictOptions = {}): Verdict {
   try {
-    return judge(facts);
+    return judge(facts, options);
   } catch (error) {
     return failClosed(`gate error: ${error instanceof Error ? error.message : String(error)}`);
   }

@@ -4,17 +4,14 @@
 // here are pure; `readEvalStatus` is the only request, and run.ts calls it.
 
 import { type PolicyLoad, touchesEvalGate } from "../policy/policy.ts";
+import { type BotStatusFacts, readBotStatus } from "./bot-status.ts";
 import { MAX_FILES } from "./config.ts";
 import type { GhFile } from "./files.ts";
 import type { GithubClient } from "./github.ts";
 
 export const EVAL_CONTEXT = "eval";
 
-// What the statuses of the head SHA say. `read: false` is a request that failed.
-export type EvalStatusFacts =
-  | { read: true; found: false }
-  | { read: true; found: true; state: string; creator: string | undefined }
-  | { read: false; error: string };
+export type EvalStatusFacts = BotStatusFacts;
 
 // Does this PR need the eval status? Fails closed: a file list that is not whole, a
 // file entry that cannot be read, or a policy that did not load all count as touching.
@@ -52,36 +49,11 @@ export function evalGateHold(
   return undefined;
 }
 
-type GhStatus = {
-  id?: number;
-  context?: string;
-  state?: string;
-  creator?: { login?: string } | null;
-};
-
-// `GET /commits/{sha}/statuses`: every status of the head SHA, newest first. Never throws.
-export async function readEvalStatus(
+// The eval status of the head SHA. Never throws.
+export function readEvalStatus(
   client: GithubClient,
   repo: string,
   sha: string,
 ): Promise<EvalStatusFacts> {
-  try {
-    const list = await client.paginate<GhStatus>(`/repos/${repo}/commits/${sha}/statuses`);
-    if (!Array.isArray(list)) return { read: false, error: "the statuses are not a list" };
-    const evals = list.filter((s) => s?.context === EVAL_CONTEXT);
-    const first = evals[0];
-    if (first === undefined) return { read: true, found: false };
-    // The newest is the highest id; with no usable ids, the list order (newest first).
-    const idOf = (s: GhStatus) => (typeof s.id === "number" ? s.id : -1);
-    const newest = evals.reduce((a, b) => (idOf(b) > idOf(a) ? b : a), first);
-    const login = newest.creator?.login;
-    return {
-      read: true,
-      found: true,
-      state: String(newest.state),
-      creator: typeof login === "string" ? login : undefined,
-    };
-  } catch (error) {
-    return { read: false, error: error instanceof Error ? error.message : String(error) };
-  }
+  return readBotStatus(client, repo, sha, EVAL_CONTEXT);
 }
