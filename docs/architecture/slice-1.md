@@ -292,6 +292,14 @@ Only the engineer writes task files in slice 1. They live outside the repo, so t
 11. Mint the bot token. Commit as the bot with the hooks from the control copy, push, and open the PR. The PR title is `<FUNCTION>: <task id>`, and the body carries the goal, the done-when results and the run id.
 12. In a `finally` block, write the final record: it runs even after a crash or a kill. Remove the worktree when the run succeeded, and keep it for inspection when it failed.
 
+### As built (2026-12-09)
+
+- Spawn flags: `--permission-mode dontAsk`, so anything not allowed by the run settings is refused with no prompt. `--max-turns` is a hidden flag, but the CLI accepts it.
+- Run worktrees live in `../zd-runs/<run-id>` next to the engineer's checkout. The pinned control copy is a detached git worktree at `~/.zero-dawn/control`.
+- `doneWhen` commands run through `sandbox-exec` with the profile from `src/gaia/sandbox.ts`. `pnpm check` and `pnpm test` pass inside it; the one test that proves the sandbox skips itself there.
+- A run with no file changes ends with outcome `no_changes` and opens no PR.
+- The forgery test (`gaia forge-test`) moves to F1.8, where it runs against the live repo.
+
 ### Usage-limit back-off
 
 A `result` event with an error that names a usage or rate limit, or a non-zero exit with that text on stderr, ends the run with outcome `usage_limit`. GAIA then writes `~/.zero-dawn/backoff-until` with the reset time, or now + 1 hour when no time is given. Every new run refuses to start before that time. There is no retry loop.

@@ -1,0 +1,97 @@
+// A GAIA task file (F1.7). Only the engineer writes these, in ~/.zero-dawn/tasks/,
+// outside the repo, because doneWhen holds shell commands that GAIA runs.
+
+import { FUNCTIONS } from "../sobeck/config.ts";
+
+export type Lane = "green" | "yellow" | "red";
+export type DoneWhen = { label: string; run: string };
+export type Caps = { turns: number; wallMinutes: number; outputTokens: number; retries: number };
+export type Task = {
+  id: string;
+  function: (typeof FUNCTIONS)[number];
+  lane: Lane;
+  spec: string;
+  model: string;
+  goal: string;
+  effort: string;
+  doneWhen: DoneWhen[];
+  context: string[];
+  caps: Caps;
+};
+
+export const DEFAULT_CAPS: Caps = { turns: 40, wallMinutes: 20, outputTokens: 200_000, retries: 2 };
+const CAP_LIMITS: Caps = { turns: 200, wallMinutes: 120, outputTokens: 1_000_000, retries: 5 };
+
+export type TaskResult = { ok: true; task: Task } | { ok: false; errors: string[] };
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+const nonEmpty = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
+
+export function validateTask(data: unknown): TaskResult {
+  const errors: string[] = [];
+  if (!isRecord(data)) return { ok: false, errors: ["task must be a JSON object"] };
+  const d = data;
+  if (!nonEmpty(d.id) || !/^[a-z0-9][a-z0-9-]{0,60}$/.test(d.id)) {
+    errors.push("id: lowercase letters, digits and dashes, at most 61 characters");
+  }
+  if (!FUNCTIONS.includes(d.function as (typeof FUNCTIONS)[number])) {
+    errors.push(`function: one of ${FUNCTIONS.join(", ")}`);
+  }
+  if (d.lane !== "green" && d.lane !== "yellow" && d.lane !== "red") {
+    errors.push("lane: green, yellow or red");
+  }
+  if (!nonEmpty(d.spec) || /\s/.test(d.spec)) errors.push("spec: a path or URL with no spaces");
+  if (!nonEmpty(d.model) || !/^claude-[a-z0-9.-]+$/.test(d.model))
+    errors.push("model: a claude-* id");
+  for (const key of ["goal", "effort"] as const) {
+    if (!nonEmpty(d[key])) errors.push(`${key}: required`);
+  }
+  const done = d.doneWhen;
+  if (!Array.isArray(done) || done.length === 0) {
+    errors.push("doneWhen: at least one { label, run }");
+  } else if (!done.every((c) => isRecord(c) && nonEmpty(c.label) && nonEmpty(c.run))) {
+    errors.push("doneWhen: every item needs a label and a run command");
+  }
+  const context = d.context ?? [];
+  if (
+    !Array.isArray(context) ||
+    !context.every((p) => nonEmpty(p) && !p.startsWith("/") && !p.split("/").includes(".."))
+  ) {
+    errors.push("context: repo-relative paths, no absolute paths and no ..");
+  }
+  const caps = { ...DEFAULT_CAPS, ...(isRecord(d.caps) ? d.caps : {}) } as Record<string, unknown>;
+  for (const [key, max] of Object.entries(CAP_LIMITS)) {
+    const v = caps[key];
+    const min = key === "retries" ? 0 : 1;
+    if (typeof v !== "number" || !Number.isInteger(v) || v < min || v > max) {
+      errors.push(`caps.${key}: an integer from ${min} to ${max}`);
+    }
+  }
+  if (errors.length > 0) return { ok: false, errors };
+  return {
+    ok: true,
+    task: { ...(d as unknown as Task), context: context as string[], caps: caps as Caps },
+  };
+}
+
+// The prompt has the three sections D10 asks for, then the declared context files.
+export function buildPrompt(task: Task, contextFiles: { path: string; text: string }[]): string {
+  const done = task.doneWhen.map((c) => `- [ ] ${c.label} (checked by: \`${c.run}\`)`).join("\n");
+  const context = contextFiles
+    .map((f) => `<file path="${f.path}">\n${f.text}\n</file>`)
+    .join("\n\n");
+  return [
+    "## Goal",
+    task.goal,
+    "",
+    "## Effort",
+    task.effort,
+    "",
+    "## Done when",
+    done,
+    "",
+    "Code checks every item above after you stop. Edit files only: do not commit, push or open a PR.",
+    ...(context ? ["", "## Context", context] : []),
+  ].join("\n");
+}
