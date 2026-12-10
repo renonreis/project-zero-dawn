@@ -1,0 +1,35 @@
+{
+  "permissions": {
+    "allow": ["Read", "Grep", "Glob"],
+    "deny": [
+      "Edit",
+      "Write",
+      "MultiEdit",
+      "NotebookEdit",
+      "Bash",
+      "WebFetch",
+      "WebSearch",
+      "mcp__*",
+      "Read(~/**)",
+      "Read(//Users/**)",
+      "Read(//home/**)",
+      "Read(//etc/**)",
+      "Read(//private/etc/**)",
+      "Read(//private/tmp/**)",
+      "Read(//tmp/**)",
+      "Read(**/.env*)"
+    ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "filesystem": {
+      "denyRead": ["~/"],
+      "denyWrite": ["."]
+    },
+    "network": {
+      "allowedDomains": []
+    }
+  }
+}

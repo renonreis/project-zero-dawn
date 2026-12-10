@@ -7,10 +7,16 @@ import { DIAGNOSE, FEATURE_FLOW } from "./flow.ts";
 export const ROUTING_FILE = "prompts/stages/routing.json";
 const MODEL_ID = /^claude-[a-z0-9.-]+$/;
 
-// Every stage that opens a model session, and the diagnosis.
+// The model a reviewer runs with (F4.1): `review-<family>`, where the family is the
+// reviewer's own, not the author's.
+export const REVIEW_ROUTES = { opus: "review-opus", sonnet: "review-sonnet" } as const;
+
+// Every stage that opens a model session, the diagnosis and the two reviewers.
 export const ROUTED_STAGES: readonly string[] = [
   ...FEATURE_FLOW.filter((s) => s.routed).map((s) => s.name),
   DIAGNOSE.name,
+  REVIEW_ROUTES.opus,
+  REVIEW_ROUTES.sonnet,
 ];
 
 export type Routing = { version: 1; stages: Record<string, string> };
