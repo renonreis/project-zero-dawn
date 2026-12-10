@@ -45,6 +45,8 @@ export async function night(deps: TickDeps, config: NightConfig): Promise<NightR
   const runs: NightRun[] = [];
   let tokens = 0;
   let failures = 0;
+  let idleSince: number | undefined;
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   try {
     for (;;) {
       if (deps.now().getTime() - startedAt.getTime() >= config.maxHours * 3_600_000)
@@ -58,7 +60,26 @@ export async function night(deps: TickDeps, config: NightConfig): Promise<NightR
       const ready = tick.states.find((s) => s.state === "ready");
       const task: Task | undefined =
         ready && queuedTasks(deps.loadTasks()).find((t) => t.id === ready.task);
-      if (task === undefined) return result("no_ready_task", runs, tokens);
+      if (task === undefined) {
+        // A task that waits only on open, non-red PRs will likely be unblocked as soon as
+        // SOBECK merges them, so wait a little before giving up. Red PRs wait on the
+        // engineer and never keep the loop alive.
+        const pendingGreen = tick.states.some(
+          (s) =>
+            s.state === "waiting" &&
+            s.waitingOn.length > 0 &&
+            s.waitingOn.every((w) => w.kind === "pr" && !w.red),
+        );
+        const now = deps.now().getTime();
+        idleSince ??= now;
+        if (pendingGreen && now - idleSince < config.maxIdleMinutes * 60_000) {
+          deps.log("waiting for green PRs to merge");
+          await sleep(60_000);
+          continue;
+        }
+        return result("no_ready_task", runs, tokens);
+      }
+      idleSince = undefined;
 
       const final: FinalRecord = await startOne(deps, task);
       const outcome = final.outcome ?? "error";

@@ -50,6 +50,13 @@ const repoRoot = () =>
     }).stdout.trim(),
   );
 
+// The checkout this queue code runs from. Runs start GAIA from here, never from the
+// repository's main checkout, which may sit on another branch without the code.
+const checkoutRoot = () =>
+  exec("git", ["rev-parse", "--path-format=absolute", "--show-toplevel"], {
+    cwd: SCRIPT_DIR,
+  }).stdout.trim();
+
 function repoName(): string {
   const url = exec("git", ["remote", "get-url", "origin"], { cwd: SCRIPT_DIR }).stdout.trim();
   const m = /github\.com[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?$/.exec(url);
@@ -119,6 +126,7 @@ function buildDeps(client: GithubClient, repo: string): TickDeps {
       appendFileSync(join(QUEUE_DIR, "claims.jsonl"), `${JSON.stringify(record)}\n`);
     },
     readPrs: (numbers) => readPrStates(client, repo, numbers),
+    openBotPrs: async () => (await readOpenBotPrs(client, repo)).map((p) => p.number),
     rebase: async (numbers) => {
       if (numbers.length === 0) return [];
       const wanted = new Set(numbers);
@@ -151,9 +159,9 @@ function buildDeps(client: GithubClient, repo: string): TickDeps {
       new Promise((done, fail) => {
         const child = spawn(
           process.execPath,
-          [join(repoRoot(), "src/gaia/main.ts"), "run", task.id],
+          [join(checkoutRoot(), "src/gaia/main.ts"), "run", task.id],
           {
-            cwd: repoRoot(),
+            cwd: checkoutRoot(),
             stdio: "inherit",
           },
         );

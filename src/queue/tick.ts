@@ -24,10 +24,14 @@ export type TickDeps = {
   appendClaim: (record: object) => void;
   readPrs: (numbers: number[]) => Promise<Map<number, PrState>>;
   rebase: (numbers: number[]) => Promise<RebaseResult[]>;
+  // Every open PR by the bot. Any of them that fell behind main gets the same safe
+  // rebase, because a green PR that is behind never merges under the strict ruleset.
+  openBotPrs?: () => Promise<number[]>;
   writeState: (json: string) => void;
   start: (task: Task) => Promise<void>; // runs one GAIA task to its end
   now: () => Date;
   log: (message: string) => void;
+  sleep?: (ms: number) => Promise<void>; // defaults to a real timer
 };
 
 export type TickResult =
@@ -82,7 +86,9 @@ export async function runTick(deps: TickDeps, options: { now: boolean }): Promis
 
   let rebases: RebaseResult[] = [];
   try {
-    rebases = await deps.rebase(rebaseCandidates(tasks, finals, prs));
+    const extra = deps.openBotPrs ? await deps.openBotPrs() : [];
+    const candidates = [...new Set([...rebaseCandidates(tasks, finals, prs), ...extra])];
+    rebases = await deps.rebase(candidates);
   } catch (error) {
     deps.log(`rebase step failed: ${error instanceof Error ? error.message : error}`);
   }
