@@ -9,7 +9,7 @@ Written 2026-12-09 by DEMETER (scope). Fresh start: an earlier attempt was delib
 | # | Slice | Outcome | Autonomy | Status |
 |---|-------|---------|----------|--------|
 | 1 | Pilot pipeline | The factory gates its own repo: bot identity, ruleset, SOBECK, hooks, green auto-merge | N2 (green) | Done (2026-12-10): exit report in `docs/pilot/slice-1-exit.md` |
-| 2 | Deterministic task flow | One task goes from spec to merged PR through code-driven stages | N2 | Not started |
+| 2 | Deterministic task flow | One task goes from spec to merged PR through code-driven stages | N2 | Done (2026-12-10): exit report in `docs/pilot/slice-2-exit.md` |
 | 3 | Measure and run unattended | Metrics, promotion engine, eval suite, capped night loop | N2 | Not started |
 | 4 | Yellow lane | Cross-model review gate; yellow auto-merges once promoted | N3 (yellow) | Not started |
 | 5 | Second repo | A second repo runs on the factory | N2 → N3 | Not started |
