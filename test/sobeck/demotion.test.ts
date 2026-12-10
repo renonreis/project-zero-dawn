@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseLevels } from "../../src/policy/levels.ts";
+import { incidentsFromDemotion } from "../../src/report/facts.ts";
 import {
   computeDemotions,
   type DemotionFacts,
@@ -184,7 +185,7 @@ test("demotion: failures put every lane at N1", () => {
     { windowStart: "not a date" },
     { revertCommits: [{ date: AFTER, target: "abc", pull: undefined }] },
     { revertCommits: [{ date: AFTER, target: "abc", pull: { number: 1, lane: undefined } }] },
-    { escaped: [pr({ events: owner, target: undefined })] },
+    { escaped: [pr({ events: owner, target: undefined, lane: undefined })] },
     { escaped: [pr({ events: owner, target: { number: 1, lane: undefined } })] },
   ];
   for (const c of cases) {
@@ -453,4 +454,77 @@ test("read: an owner label event that cannot be resolved fails closed", async ()
   assert.equal((await read(feed(noIssue))).ok, false);
   const noDate = { ...ownerEv("labeled", "reverted", 8), created_at: "garbage" };
   assert.equal((await read(feed(noDate))).ok, false);
+});
+
+test("demotion: an escaped-bug PR that names no Escape-of is the escape of itself", () => {
+  const r = computeDemotions(
+    base({
+      escaped: [
+        pr({
+          number: 14,
+          lane: "yellow",
+          events: [ev("labeled", "escaped-bug", "renonreis")],
+          target: undefined,
+        }),
+      ],
+    }),
+  );
+  assert.ok(r.ok);
+  assert.equal(r.yellow, 1);
+  assert.equal(r.green, 0);
+  assert.deepEqual(r.reasons, ["yellow demoted by 1 (escape PR #14 of PR #14)"]);
+  // The label text stays readable by the report.
+  assert.deepEqual(incidentsFromDemotion(r), {
+    ok: true,
+    incidents: [{ lane: "yellow", kind: "escape", pr: 14 }],
+    green: 0,
+    yellow: 1,
+  });
+  // A self-escape and an escape that names the same PR count once.
+  const twice = computeDemotions(
+    base({
+      escaped: [
+        pr({ number: 14, events: [ev("labeled", "escaped-bug", "renonreis")], target: undefined }),
+        pr({
+          number: 30,
+          events: [ev("labeled", "escaped-bug", "renonreis")],
+          target: { number: 14, lane: "green" },
+        }),
+      ],
+    }),
+  );
+  assert.ok(twice.ok);
+  assert.equal(twice.green, 1);
+});
+
+test("read: an escaped-bug PR with no Escape-of takes its own lane from its check run", async () => {
+  const r = await read({
+    ...feed(ownerEv("labeled", "escaped-bug", 30)),
+    ...prRoute(30, { body: "an unplanned bug" }),
+    ...checks(sha("0"), "yellow: held"),
+  });
+  assert.ok(r.ok);
+  assert.equal(r.yellow, 1);
+  assert.equal(r.green, 0);
+  assert.deepEqual(r.reasons, ["yellow demoted by 1 (escape PR #30 of PR #30)"]);
+});
+
+test("read: an Escape-of line that cannot be read fails closed instead of becoming a self-escape", async () => {
+  for (const body of [
+    "Escape-of: #1\nEscape-of: #2",
+    "Escape-of: #x",
+    "see Escape-of: #12 inline",
+  ]) {
+    const r = await read({
+      ...feed(ownerEv("labeled", "escaped-bug", 30)),
+      ...prRoute(30, { body }),
+      ...checks(sha("0"), "green: cleared"),
+    });
+    assert.equal(r.ok, false, body);
+  }
+  const noLane = await read({
+    ...feed(ownerEv("labeled", "escaped-bug", 30)),
+    ...prRoute(30),
+  });
+  assert.equal(noLane.ok, false, "no verdict lane for the PR itself");
 });

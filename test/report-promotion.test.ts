@@ -7,6 +7,7 @@ import {
   PROMOTION_MIN_AGE_DAYS,
   PROMOTION_MIN_PRS,
 } from "../src/report/promotion.ts";
+import { noSuspects, type Suspect } from "../src/report/suspects.ts";
 import { computeDemotions, type DemotionFacts } from "../src/sobeck/demotion.ts";
 import { agentPr, daysAgo, NOW, REPO } from "./report-fixtures.ts";
 
@@ -26,6 +27,7 @@ function run(over: Partial<Parameters<typeof evaluatePromotion>[0]> = {}) {
     levels: levels(1, 1),
     levelsChangedAt: LEVELS_AT,
     incidents: clean,
+    suspects: noSuspects,
     prs: batch(20),
     ...over,
   });
@@ -212,4 +214,44 @@ test("promotion: incidents are read back from SOBECK's demotion reasons, or refu
   });
   assert.equal(garbled.ok, false);
   assert.equal(incidentsFromDemotion({ ok: false, reasons: ["x"] }).ok, false);
+});
+
+const suspect = (pr: number, over: Partial<Suspect> = {}): Suspect => ({
+  pr,
+  lane: "green",
+  kind: "rework",
+  detail: "d",
+  at: daysAgo(3),
+  ...over,
+});
+const open = (...suspects: Suspect[]) => ({
+  ok: true as const,
+  suspects,
+  dismissed: 0,
+  confirmed: 0,
+  notes: [],
+});
+
+test("promotion: an open suspect on a PR of the lane blocks, and says how to resolve it", () => {
+  const r = green(run({ suspects: open(suspect(3, { kind: "criterion" })) }));
+  assert.equal(r?.qualifies, false);
+  assert.match(
+    r?.reasons.join() ?? "",
+    /open suspect on #3 \(criterion\) — label it not-escape or escaped-bug/,
+  );
+});
+
+test("promotion: a suspect of another lane, or on a PR outside the lane's set, does not block", () => {
+  const elsewhere = open(suspect(3, { lane: "yellow" }), suspect(999));
+  assert.equal(green(run({ suspects: elsewhere }))?.qualifies, true);
+  // The yellow lane has no PRs here, so the yellow suspect there changes nothing about green.
+  assert.equal(yellow(run({ suspects: open(suspect(3, { lane: "yellow" })) }))?.qualifies, false);
+});
+
+test("promotion: unreadable suspects block both lanes", () => {
+  const r = run({ suspects: { ok: false, reasons: ["git blame failed"] } });
+  for (const lane of [green(r), yellow(r)]) {
+    assert.equal(lane?.qualifies, false);
+    assert.match(lane?.reasons.join() ?? "", /suspects unreadable: git blame failed/);
+  }
 });

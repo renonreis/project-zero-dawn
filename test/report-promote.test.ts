@@ -49,6 +49,7 @@ function routes(count = 20, extra: Record<string, unknown> = {}): Record<string,
 function harness(r: Record<string, unknown>) {
   const { client } = fakeClient(r);
   const execs: { cmd: string; args: string[]; cwd?: string; env?: NodeJS.ProcessEnv }[] = [];
+  const gits: { cmd: string; args: string[]; cwd?: string }[] = [];
   const writes: { path: string; text: string }[] = [];
   const logs: string[] = [];
   let botCalls = 0;
@@ -62,6 +63,10 @@ function harness(r: Record<string, unknown>) {
         stderr: "",
       };
     },
+    git: (cmd, args, opts) => {
+      gits.push({ cmd, args, cwd: opts?.cwd });
+      return { status: 0, stdout: "", stderr: "" };
+    },
     client,
     botEnv: async () => {
       botCalls++;
@@ -74,7 +79,7 @@ function harness(r: Record<string, unknown>) {
     rmTmp: () => {},
     log: (m) => void logs.push(m),
   };
-  return { deps, execs, writes, logs, botCalls: () => botCalls, revoked: () => revoked };
+  return { deps, execs, gits, writes, logs, botCalls: () => botCalls, revoked: () => revoked };
 }
 
 const records = Array.from({ length: 20 }, (_, i) => ({
@@ -208,4 +213,28 @@ test("report CLI: an unknown command prints usage and exits 2", () => {
   );
   assert.equal(r.status, 2);
   assert.match(r.stderr, /usage: node src\/report\/main\.ts metrics/);
+});
+
+test("promote: unreadable suspects stop every proposal, and git is only read", async () => {
+  const h = harness(routes());
+  h.deps.git = (cmd, args, opts) => {
+    h.gits.push({ cmd, args, cwd: opts?.cwd });
+    return { status: 1, stdout: "", stderr: "no network\n" };
+  };
+  const out = await promote(h.deps, opts(false));
+  assert.ok(out.evaluated.every((l) => !l.qualifies));
+  assert.match(
+    out.evaluated[0]?.reasons.join() ?? "",
+    /suspects unreadable: git fetch failed: no network/,
+  );
+  assert.deepEqual(out.opened, []);
+  assert.equal(h.execs.length, 0);
+  assert.equal(h.botCalls(), 0);
+});
+
+test("promote: suspects are read from origin/main in the repo root before anything is proposed", async () => {
+  const h = harness(routes());
+  await promote(h.deps, opts(true));
+  assert.deepEqual(h.gits[0]?.args, ["fetch", "-q", "origin", "main"]);
+  assert.equal(h.gits[0]?.cwd, "/repo");
 });

@@ -99,3 +99,39 @@ test("summary: PRs SOBECK cleared are listed as merging by themselves, not as wa
   assert.doesNotMatch(waiting, /#20/);
   assert.match(merging, /#20/);
 });
+
+test("summary: open suspects are listed with links and how to resolve them", () => {
+  const input = {
+    repo: REPO,
+    night: { ...night, runs: [], outputTokens: 0, stopReason: "no_ready_task" as const },
+    mergedByActions: [],
+    openBotPrs: [],
+    states: [],
+    rebases: [],
+    inbox: [],
+  };
+  const text = renderSummary({
+    ...input,
+    suspects: [
+      {
+        pr: 61,
+        lane: "green",
+        kind: "rework",
+        detail: "lines changed by abc1234 (PR #70) 3 days later",
+        at: "x",
+      },
+    ],
+  });
+  const section = text.split("## Open escape suspects")[1]?.split("## ")[0] ?? "";
+  assert.match(
+    section,
+    new RegExp(`\\[#61\\]\\(https://github.com/${REPO}/pull/61\\) green, rework: lines changed`),
+  );
+  assert.match(section, /`not-escape`.*`escaped-bug`/);
+  assert.match(renderSummary({ ...input, suspects: [] }), /## Open escape suspects\nNone\./);
+  assert.match(
+    renderSummary({ ...input, suspects: "git blame failed" }),
+    /## Open escape suspects\nCould not read: git blame failed/,
+  );
+  assert.doesNotMatch(renderSummary(input), /escape suspects/);
+});

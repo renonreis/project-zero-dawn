@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type IncidentRead, isAgentPr } from "../src/report/facts.ts";
+import { type IncidentRead, isAgentPr, toFinal } from "../src/report/facts.ts";
 import { computeMetrics, renderMarkdown } from "../src/report/metrics.ts";
 import { readMergedBotPrs } from "../src/report/read.ts";
 import { BOT_LOGIN } from "../src/sobeck/config.ts";
@@ -188,4 +188,62 @@ test("metrics: the reader searches the bot's merged PRs and reads commits and th
 test("metrics: a failed read throws instead of giving a partial list", async () => {
   const { client } = fakeClient({});
   await assert.rejects(readMergedBotPrs(client, REPO, NOW), /cannot be read/);
+});
+
+test("metrics: open suspects are counted per lane and listed in JSON and markdown", () => {
+  const suspects = {
+    ok: true as const,
+    suspects: [
+      {
+        pr: 4,
+        lane: "green" as const,
+        kind: "rework" as const,
+        detail: "lines changed by abc1234",
+        at: "x",
+      },
+      { pr: 6, lane: "yellow" as const, kind: "eval" as const, detail: "eval regression", at: "y" },
+    ],
+    dismissed: 2,
+    confirmed: 1,
+    notes: ["eval regression: ambiguous"],
+  };
+  const m = computeMetrics([], [], none, NOW, 30, { repo: REPO, suspects });
+  assert.deepEqual(m.suspects?.openByLane, { green: 1, yellow: 1, red: 0, unknown: 0 });
+  assert.equal(m.suspects?.open.length, 2);
+  assert.equal(m.suspectsError, undefined);
+  const md = renderMarkdown(m);
+  assert.match(md, /Open suspect escapes: 2 \(green 1, yellow 1/);
+  assert.match(md, /Dismissed: 2, confirmed: 1/);
+  assert.match(md, /- #4 \(green, rework\): lines changed by abc1234/);
+  assert.match(md, /- note: eval regression: ambiguous/);
+});
+
+test("metrics: unreadable suspects are said, and not reading them leaves no section", () => {
+  const bad = computeMetrics([], [], none, NOW, 30, {
+    repo: REPO,
+    suspects: { ok: false, reasons: ["boom"] },
+  });
+  assert.equal(bad.suspects, null);
+  assert.equal(bad.suspectsError, "boom");
+  assert.match(renderMarkdown(bad), /Suspect escapes could not be read: boom/);
+  const unread = computeMetrics([], [], none, NOW, 30, { repo: REPO });
+  assert.equal(unread.suspects, null);
+  assert.doesNotMatch(renderMarkdown(unread), /suspect/i);
+});
+
+test("toFinal: the suite record of an eval run on main is ignored", () => {
+  const suite = {
+    kind: "eval",
+    phase: "suite",
+    subject: "main",
+    sha: "a".repeat(40),
+    at: daysAgo(1),
+    comparisons: [{ id: "e", verdict: "regression" }],
+  };
+  assert.equal(toFinal(suite), undefined);
+  const m = computeMetrics([suite, finalRecord()], [], none, NOW, 30, { repo: REPO });
+  assert.equal(
+    m.rows.reduce((n, r) => n + r.runs, 0),
+    1,
+  );
 });
