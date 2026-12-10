@@ -8,20 +8,28 @@ on:
   workflow_run:
     workflows: [checks, sobeck-review]
     types: [completed]
+  # A bot status (`eval`, `review/*`) re-runs the gate, so a yellow PR at N3 needs no
+  # approval to be judged again. `status` also always runs this file from the default
+  # branch. The gate's own output is check runs, never statuses, so it cannot loop.
+  status:
 
 permissions: {}
 
 # One evaluation at a time per head commit, so re-checks do not race.
 concurrency:
-  group: sobeck-${{ github.event.workflow_run.head_sha }}
+  group: sobeck-${{ github.event.workflow_run.head_sha || github.event.sha }}
   cancel-in-progress: false
 
 jobs:
   sobeck-eval:
-    # Only runs that came from a PR. `checks` also runs on pushes to main.
+    # Only runs that came from a PR (`checks` also runs on pushes to main), and only the
+    # statuses the gate reads.
     if: >-
-      github.event.workflow_run.event == 'pull_request' ||
-      github.event.workflow_run.event == 'pull_request_review'
+      (github.event_name == 'workflow_run' &&
+        (github.event.workflow_run.event == 'pull_request' ||
+         github.event.workflow_run.event == 'pull_request_review')) ||
+      (github.event_name == 'status' &&
+        (github.event.context == 'eval' || startsWith(github.event.context, 'review/')))
     runs-on: ubuntu-latest
     # actions: read lists `checks` runs on main in bulk, so the gate can tell which merge
     # broke main (a strong escape signal) without one API call per commit.
