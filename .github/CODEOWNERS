@@ -9,6 +9,9 @@ src/hooks/** @renonreis
 src/githooks/** @renonreis
 src/gaia/** @renonreis
 src/ruleset/** @renonreis
+src/report/** @renonreis
+src/queue/** @renonreis
+evals/** @renonreis
 githooks/** @renonreis
 **/.claude/** @renonreis
 .github/** @renonreis
