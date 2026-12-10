@@ -20,6 +20,7 @@ Project Zero Dawn is an agent factory. Read `docs/scope/scope.md` before you cha
 - **Red paths need a human PR review.** Red is the control surface: the risk policy file, the gate (SOBECK), hooks and `.claude/` settings, `.github/` (workflows, CODEOWNERS, rulesets), bot permissions, and `AGENTS.md`/`CLAUDE.md`. Until the policy file exists, treat those paths as red. Prompts and skills are yellow. Docs and tests are green.
 - **Approvals live only in GitHub** (PR review, rulesets, required checks). Never write approval trailers or approval files.
 - **Always ask the engineer first** before deploying, spending money, deleting data, or using a paid API. Use Claude models only.
+- **Do not fill an open decision with a default (D12).** When a task leaves a product or behaviour decision open, ask the engineer first. If you made a behaviour choice no one asked for, list it in the PR's TL;DR.
 - **Each prompt or skill has three sections:** goal, effort, and done when. "Done when" lists pass/fail checks.
 
 ## Conventions
