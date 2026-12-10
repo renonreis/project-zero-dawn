@@ -33,6 +33,10 @@ export function facts(overrides: Partial<PrFacts> = {}): PrFacts {
     codeOwners: [OWNER],
     botLogin: BOT,
     policy: realPolicy,
+    baseRef: "main",
+    defaultBranch: "main",
+    headRepo: "renonreis/project-zero-dawn",
+    repo: "renonreis/project-zero-dawn",
     ...overrides,
   };
 }

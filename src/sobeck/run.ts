@@ -20,11 +20,16 @@ type GhPull = {
   node_id: string;
   state?: string;
   changed_files: number;
-  head: { sha: string; ref: string };
+  head: { sha: string; ref: string; repo?: { full_name?: string } | null };
+  base: { ref: string };
   user: { login: string };
 };
 
-type CheckRun = { id: number };
+type CheckRun = { id: number; external_id?: string | null; app?: { slug?: string } | null };
+
+// Marks the check runs this gate owns, so a run named `sobeck` from another source is
+// never mistaken for ours.
+const EXTERNAL_ID = "sobeck-gate";
 
 const ENABLE_AUTO_MERGE = `mutation($id: ID!) {
   enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: REBASE }) { clientMutationId }
@@ -56,7 +61,9 @@ async function writeCheck(
     "GET",
     `/repos/${repo}/commits/${headSha}/check-runs?check_name=${CHECK_NAME}`,
   );
-  const found = existing?.check_runs?.[0];
+  const found = existing?.check_runs?.find(
+    (r) => r.external_id === EXTERNAL_ID && r.app?.slug === "github-actions",
+  );
   if (found) {
     await client.rest("PATCH", `/repos/${repo}/check-runs/${found.id}`, {
       status: "completed",
@@ -67,6 +74,7 @@ async function writeCheck(
   } else {
     await client.rest("POST", `/repos/${repo}/check-runs`, {
       name: CHECK_NAME,
+      external_id: EXTERNAL_ID,
       head_sha: headSha,
       status: "completed",
       conclusion,
@@ -94,15 +102,18 @@ async function syncLabels(
   await client.rest("POST", `/repos/${repo}/issues/${number}/labels`, { labels: wanted });
 }
 
-async function judgePull(input: RunInput, pullNumber: number, setHead: (s: string) => void) {
-  const { client, repo } = input;
-  const log = input.log ?? (() => {});
-  const pull = await client.rest<GhPull>("GET", `/repos/${repo}/pulls/${pullNumber}`);
-  setHead(pull.head.sha);
+type Judged = { pull: GhPull; verdict: ReturnType<typeof computeVerdict> };
 
+// Reads one PR and computes its verdict. No writes.
+async function evaluate(
+  input: RunInput,
+  pullNumber: number,
+  defaultBranch: string,
+): Promise<Judged> {
+  const { client, repo } = input;
+  const pull = await client.rest<GhPull>("GET", `/repos/${repo}/pulls/${pullNumber}`);
   const files = await client.paginate<GhFile>(`/repos/${repo}/pulls/${pullNumber}/files`);
   const reviews = await client.paginate<GhReview>(`/repos/${repo}/pulls/${pullNumber}/reviews`);
-
   const verdict = computeVerdict({
     number: pull.number,
     headSha: pull.head.sha,
@@ -114,9 +125,18 @@ async function judgePull(input: RunInput, pullNumber: number, setHead: (s: strin
     codeOwners: parseCodeOwners(input.codeOwnersText),
     botLogin: BOT_LOGIN,
     policy: input.policy,
+    baseRef: pull.base?.ref ?? "",
+    defaultBranch,
+    headRepo: pull.head.repo?.full_name ?? "",
+    repo,
   });
-  log(`PR #${pull.number} @ ${pull.head.sha}: ${verdictTitle(verdict)}`);
+  return { pull, verdict };
+}
 
+async function applyVerdict(input: RunInput, judged: Judged): Promise<void> {
+  const { client, repo } = input;
+  const log = input.log ?? (() => {});
+  const { pull, verdict } = judged;
   await writeCheck(
     client,
     repo,
@@ -177,10 +197,53 @@ export async function run(input: RunInput): Promise<number> {
         log(`no open PR has head ${sha}; nothing to judge`);
         return 0;
       }
-      for (const p of open) {
-        await judgePull(input, p.number, (s) => {
-          headSha = s;
-        });
+      // While the gate works, the check is not a success: a stale pass from an older
+      // verdict must not survive an outage or a revoked approval.
+      await writeCheck(
+        input.client,
+        input.repo,
+        sha,
+        "action_required",
+        "evaluating",
+        "SOBECK is re-evaluating this commit.",
+      );
+      const defaultBranch = String(asRecord(payload.repository).default_branch ?? "main");
+      const judged: Judged[] = [];
+      for (const p of open) judged.push(await evaluate(input, p.number, defaultBranch));
+
+      // The files and reviews must belong to the commit being judged.
+      for (const { pull } of judged) {
+        const now = await input.client.rest<GhPull>(
+          "GET",
+          `/repos/${input.repo}/pulls/${pull.number}`,
+        );
+        if (now.head.sha !== sha || pull.head.sha !== sha) {
+          log(`PR #${pull.number} moved from ${sha} while judging; the new head gets its own run`);
+          return 0;
+        }
+      }
+
+      if (judged.length > 1) {
+        // One check run serves every PR with this head, so no single verdict may speak
+        // for the others. Hold them all.
+        const numbers = judged.map((j) => `#${j.pull.number}`).join(", ");
+        await writeCheck(
+          input.client,
+          input.repo,
+          sha,
+          "action_required",
+          "held: several PRs share this commit",
+          `Open PRs ${numbers} share head ${sha}. SOBECK holds all of them. Close all but one.`,
+        );
+        for (const j of judged)
+          await syncLabels(input.client, input.repo, j.pull.number, ["lane:red"]);
+        log(`held: ${numbers} share head ${sha}`);
+        return 0;
+      }
+      const [only] = judged;
+      if (only) {
+        log(`PR #${only.pull.number} @ ${sha}: ${verdictTitle(only.verdict)}`);
+        await applyVerdict(input, only);
       }
       return 0;
     }

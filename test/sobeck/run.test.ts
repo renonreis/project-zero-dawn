@@ -11,7 +11,8 @@ const pull = {
   node_id: "PR_7",
   state: "open",
   changed_files: 1,
-  head: { sha: HEAD, ref: "zd/apollo/x" },
+  head: { sha: HEAD, ref: "zd/apollo/x", repo: { full_name: REPO } },
+  base: { ref: "main" },
   user: { login: BOT },
 };
 
@@ -25,6 +26,13 @@ function routes(files: unknown[], extra: Record<string, unknown> = {}): Record<s
     [`GET /repos/${REPO}/issues/7/labels`]: [],
     ...extra,
   };
+}
+
+// The last write to the sobeck check run (the verdict; earlier writes say "evaluating").
+function lastCheck(calls: Call[]): Call | undefined {
+  return calls
+    .filter((c) => (c.method === "POST" || c.method === "PATCH") && c.path.includes("/check-runs"))
+    .pop();
 }
 
 // The body a call sent, asserting the call happened.
@@ -48,7 +56,7 @@ test("run: a green PR gets a success check and auto-merge", async () => {
     codeOwnersText: "* @renonreis",
   });
   assert.equal(code, 0);
-  const [check] = find(calls, "POST", `/repos/${REPO}/check-runs`);
+  const check = lastCheck(calls);
   assert.equal(body<{ conclusion: string }>(check).conclusion, "success");
   assert.equal(body<{ head_sha: string }>(check).head_sha, HEAD);
   assert.equal(find(calls, "enablePullRequestAutoMerge").length, 1);
@@ -70,7 +78,7 @@ test("run: a red PR gets an action_required check, auto-merge off, stale lane la
     codeOwnersText: "* @renonreis",
   });
   assert.equal(code, 0);
-  const [check] = find(calls, "POST", `/repos/${REPO}/check-runs`);
+  const check = lastCheck(calls);
   assert.equal(body<{ conclusion: string }>(check).conclusion, "action_required");
   assert.equal(body<{ details_url: string }>(check).details_url, "https://github.com/o/r/pull/7");
   assert.equal(find(calls, "disablePullRequestAutoMerge").length, 1);
@@ -85,7 +93,7 @@ test("run: an existing sobeck check run is updated, not duplicated", async () =>
   const { client, calls } = fakeClient(
     routes([file("docs/a.md")], {
       [`GET /repos/${REPO}/commits/${HEAD}/check-runs?check_name=sobeck`]: {
-        check_runs: [{ id: 99 }],
+        check_runs: [{ id: 99, external_id: "sobeck-gate", app: { slug: "github-actions" } }],
       },
     }),
   );
@@ -97,8 +105,103 @@ test("run: an existing sobeck check run is updated, not duplicated", async () =>
     policy: realPolicy,
     codeOwnersText: undefined,
   });
-  assert.equal(find(calls, "PATCH", `/repos/${REPO}/check-runs/99`).length, 1);
+  assert.equal(
+    find(calls, "PATCH", `/repos/${REPO}/check-runs/99`).length,
+    2,
+    "evaluating, then the verdict",
+  );
   assert.equal(find(calls, "POST", `/repos/${REPO}/check-runs`).length, 0);
+});
+
+test("run: a check run named sobeck that the gate does not own is never reused", async () => {
+  const { client, calls } = fakeClient(
+    routes([file("docs/a.md")], {
+      [`GET /repos/${REPO}/commits/${HEAD}/check-runs?check_name=sobeck`]: {
+        check_runs: [{ id: 7, external_id: null, app: { slug: "github-actions" } }],
+      },
+    }),
+  );
+  await run({
+    client,
+    repo: REPO,
+    eventName: "workflow_run",
+    payload: prEvent,
+    policy: realPolicy,
+    codeOwnersText: undefined,
+  });
+  assert.equal(find(calls, "PATCH", `/repos/${REPO}/check-runs/7`).length, 0);
+  assert.equal(body<{ external_id: string }>(lastCheck(calls)).external_id, "sobeck-gate");
+});
+
+test("run: the check says evaluating before any verdict", async () => {
+  const { client, calls } = fakeClient(routes([file("docs/a.md")]));
+  await run({
+    client,
+    repo: REPO,
+    eventName: "workflow_run",
+    payload: prEvent,
+    policy: realPolicy,
+    codeOwnersText: undefined,
+  });
+  const writes = calls.filter((c) => c.method === "POST" && c.path.includes("/check-runs"));
+  assert.equal(
+    body<{ conclusion: string; output: { title: string } }>(writes[0]).output.title,
+    "evaluating",
+  );
+  assert.equal(body<{ conclusion: string }>(writes[0]).conclusion, "action_required");
+});
+
+test("run: several open PRs with one head are all held", async () => {
+  const other = { ...pull, number: 8, node_id: "PR_8", base: { ref: "zd/apollo/base2" } };
+  const { client, calls } = fakeClient(
+    routes([file("docs/a.md")], {
+      [`GET /repos/${REPO}/commits/${HEAD}/pulls`]: [pull, other],
+      [`GET /repos/${REPO}/pulls/8`]: { ...other, changed_files: 1 },
+      [`GET /repos/${REPO}/pulls/8/files`]: [file("docs/a.md")],
+      [`GET /repos/${REPO}/pulls/8/reviews`]: [],
+    }),
+  );
+  await run({
+    client,
+    repo: REPO,
+    eventName: "workflow_run",
+    payload: prEvent,
+    policy: realPolicy,
+    codeOwnersText: undefined,
+  });
+  const last = body<{ conclusion: string; output: { title: string } }>(lastCheck(calls));
+  assert.equal(last.conclusion, "action_required");
+  assert.match(last.output.title, /several PRs/);
+  assert.equal(find(calls, "enablePullRequestAutoMerge").length, 0);
+  assert.equal(find(calls, "PUT").length, 0);
+});
+
+test("run: a head that moves while judging gets no verdict from stale data", async () => {
+  let reads = 0;
+  const { client, calls } = fakeClient(
+    routes([file("docs/a.md")], {
+      [`GET /repos/${REPO}/pulls/7`]: () => {
+        reads++;
+        return {
+          ...pull,
+          changed_files: 1,
+          head: { ...pull.head, sha: reads === 1 ? HEAD : "c".repeat(40) },
+        };
+      },
+    }),
+  );
+  const code = await run({
+    client,
+    repo: REPO,
+    eventName: "workflow_run",
+    payload: prEvent,
+    policy: realPolicy,
+    codeOwnersText: undefined,
+  });
+  assert.equal(code, 0);
+  const last = body<{ output: { title: string } }>(lastCheck(calls));
+  assert.equal(last.output.title, "evaluating");
+  assert.equal(find(calls, "enablePullRequestAutoMerge").length, 0);
 });
 
 test("run: a green PR that is already clean is merged directly, pinned to the head", async () => {
@@ -161,9 +264,7 @@ test("run: a failure to enable auto-merge does not change the check", async () =
     codeOwnersText: undefined,
   });
   assert.equal(code, 0);
-  const checks = find(calls, "POST", `/repos/${REPO}/check-runs`);
-  assert.equal(checks.length, 1);
-  assert.equal(body<{ conclusion: string }>(checks[0]).conclusion, "success");
+  assert.equal(body<{ conclusion: string }>(lastCheck(calls)).conclusion, "success");
 });
 
 test("run: workflow_run re-checks the open PR with that head", async () => {
@@ -179,7 +280,7 @@ test("run: workflow_run re-checks the open PR with that head", async () => {
     codeOwnersText: undefined,
   });
   assert.equal(code, 0);
-  assert.equal(find(calls, "POST", `/repos/${REPO}/check-runs`).length, 1);
+  assert.equal(body<{ conclusion: string }>(lastCheck(calls)).conclusion, "success");
 });
 
 test("run: workflow_run with no open PR does nothing", async () => {
@@ -213,7 +314,7 @@ test("run: an API error marks the check as failed and exits 1", async () => {
     codeOwnersText: undefined,
   });
   assert.equal(code, 1);
-  const [check] = find(calls, "POST", `/repos/${REPO}/check-runs`);
+  const check = lastCheck(calls);
   assert.equal(body<{ conclusion: string }>(check).conclusion, "failure");
 });
 
