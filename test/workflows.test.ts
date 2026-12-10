@@ -36,11 +36,19 @@ test("workflows: no checkout of the PR head", () => {
   }
 });
 
-test("workflows: the gate runs only on workflow_run, from the default branch, with no install", () => {
+test("workflows: the gate runs only on workflow_run and status, from the default branch, with no install", () => {
   const sobeck = workflows.find((w) => w.name === "sobeck.yml");
   assert.ok(sobeck);
   assert.doesNotMatch(sobeck.text, /^\s*pull_request(_target)?:/m);
   assert.match(sobeck.text, /workflow_run:\s*\n\s*workflows: \[checks, sobeck-review\]/);
+  assert.match(sobeck.text, /^ {2}status:\s*$/m);
+  // Only the statuses the gate reads start a run.
+  assert.match(sobeck.text, /github\.event\.context == 'eval'/);
+  assert.match(sobeck.text, /startsWith\(github\.event\.context, 'review\/'\)/);
+  assert.match(
+    sobeck.text,
+    /group: sobeck-\$\{\{ github\.event\.workflow_run\.head_sha \|\| github\.event\.sha \}\}/,
+  );
   assert.match(sobeck.text, /ref:\s*\$\{\{\s*github\.event\.repository\.default_branch\s*\}\}/);
   assert.doesNotMatch(sobeck.text, /\b(npm|pnpm|yarn) (ci|install|i|add)\b/);
 });
