@@ -188,6 +188,15 @@ Goal: a task moves through stages that code advances. The model only fills each 
 - [ ] When a stage exhausts its retries, GAIA opens a diagnosis task with the logs.
 - [ ] The diagnosis output is a structured finding that code can route: to a fix task, to the engineer, or to drop the task.
 
+**F2.6 Task queue with merge trigger**
+- [ ] Each queued task declares the tasks it depends on. The order lives in data that code reads, not only in this file.
+- [ ] A task becomes ready when every PR it depends on is merged into `main`.
+- [ ] A light scheduled job on the Mac checks GitHub every few minutes and calls no model, so it spends no Pro quota.
+- [ ] When a task becomes ready, GAIA starts it from the new `main` with no word from the engineer. It also rebases any open PR built on the one that merged.
+- [ ] A task whose dependency PR waits on the engineer stays queued, and the engineer is told what it waits on. Red PRs still need the engineer's approval (D3).
+
+**Why:** today the engineer merges a PR and then has to tell the agent to go on. A merge is a fact GitHub records, so code can watch for it and decide what runs next (D2). Polling from the Mac needs no public endpoint, and the agent runs where the Pro quota is (A3, D8).
+
 ### Slice 3: Measure and run unattended (N2)
 
 Goal: autonomy decisions come from numbers, and the factory can work at night within a fixed budget.
@@ -205,7 +214,7 @@ Goal: autonomy decisions come from numbers, and the factory can work at night wi
 - [ ] Any change to prompts, skills or model routing must run the suite and show no regression against the baseline before it can merge.
 
 **F3.4 Night loop (A4)**
-- [ ] A scheduled loop on the Mac picks ready tasks.
+- [ ] A scheduled loop on the Mac picks ready tasks from the F2.6 queue.
 - [ ] It uses at most one 5-hour Pro window per night and stops at the first usage-limit signal.
 - [ ] It writes a morning summary: what merged, what waits on the engineer, and quota used.
 
