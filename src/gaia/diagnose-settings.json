@@ -1,0 +1,67 @@
+{
+  "permissions": {
+    "allow": ["Read", "Grep", "Glob"],
+    "deny": [
+      "Edit",
+      "Write",
+      "MultiEdit",
+      "NotebookEdit",
+      "Bash",
+      "Edit(/.claude/**)",
+      "Edit(/.github/**)",
+      "Edit(/githooks/**)",
+      "Edit(/policy/**)",
+      "Edit(/src/policy/**)",
+      "Edit(/src/sobeck/**)",
+      "Edit(/src/hooks/**)",
+      "Edit(/src/githooks/**)",
+      "Edit(/src/gaia/**)",
+      "Edit(/src/ruleset/**)",
+      "Edit(/package.json)",
+      "Edit(/pnpm-lock.yaml)",
+      "Edit(/pnpm-workspace.yaml)",
+      "Edit(/tsconfig.json)",
+      "Edit(/biome.json)",
+      "Edit(/.npmrc)",
+      "Edit(/.nvmrc)",
+      "WebFetch",
+      "WebSearch",
+      "mcp__*",
+      "Read(~/.ssh/**)",
+      "Read(~/.config/gh/**)",
+      "Read(~/.zero-dawn/**)",
+      "Read(~/Library/Keychains/**)",
+      "Read(**/.env*)"
+    ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "filesystem": {
+      "denyWrite": [
+        "./.claude",
+        "./.github",
+        "./githooks",
+        "./policy",
+        "./src/policy",
+        "./src/sobeck",
+        "./src/hooks",
+        "./src/githooks",
+        "./src/gaia",
+        "./src/ruleset",
+        "./package.json",
+        "./pnpm-lock.yaml",
+        "./pnpm-workspace.yaml",
+        "./tsconfig.json",
+        "./biome.json",
+        "./.npmrc",
+        "./.nvmrc",
+        "./.git"
+      ]
+    },
+    "network": {
+      "allowedDomains": ["registry.npmjs.org"]
+    }
+  }
+}

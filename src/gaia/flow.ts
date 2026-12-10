@@ -60,6 +60,22 @@ export const FEATURE_FLOW: readonly StageDef[] = [
   code("pr", "gaia"),
 ];
 
+// MINERVA's diagnosis (F2.5) is not a stage of the flow: no edge leads to it, and it
+// writes nothing. Its session reads the files and nothing else.
+export const DIAGNOSE: {
+  name: "diagnose";
+  function: "minerva";
+  model: string;
+  prompt: string;
+  settings: string; // relative to the control copy
+} = {
+  name: "diagnose",
+  function: "minerva",
+  model: OPUS,
+  prompt: "prompts/stages/diagnose.md",
+  settings: "src/gaia/diagnose-settings.json",
+};
+
 export function stageDef(name: StageName): StageDef {
   const def = FEATURE_FLOW.find((s) => s.name === name);
   if (!def) throw new Error(`unknown stage ${name}`);

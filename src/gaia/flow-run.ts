@@ -10,6 +10,7 @@ import { loadPolicyFile } from "../policy/policy.ts";
 import { checkThread, isTestFile } from "../policy/spec.ts";
 import { addedLinesByFile, parseNameStatus, withAddedLines } from "./diff.ts";
 import {
+  DIAGNOSE,
   FEATURE_FLOW,
   nextStage,
   type StageDef,
@@ -31,7 +32,7 @@ import {
   refreshControl,
 } from "./run.ts";
 import { scrubbedEnv, seatbeltProfile } from "./sandbox.ts";
-import { type Plan, parseStageOutput } from "./schemas.ts";
+import { type Finding, type Plan, parseFinding, parseStageOutput } from "./schemas.ts";
 import { emptyStats, foldEvent, isUsageLimit, type Usage } from "./stream.ts";
 import { DEFAULT_FLOW_RETRIES, type Task } from "./task.ts";
 
@@ -55,6 +56,38 @@ type Visit = {
 };
 
 const MAX_DIFF_CHARS = 60_000;
+const MAX_ERRORS_CHARS = 4_000; // "Last errors" in the diagnosis prompt
+const MAX_RECORDS_CHARS = 8_000; // "Run records" in the diagnosis prompt
+const MAX_FIX_GOAL = 2_000;
+const MAX_NOTE_BYTES = 8 * 1024;
+const MAX_CAUSE_LOG = 500;
+const MAX_FIX_SUFFIX = 99;
+
+// What the final record says about the diagnosis.
+type Diagnosis = {
+  route: "fix_task" | "engineer" | "drop";
+  cause: string | null;
+  output: string | null;
+  reason?: string;
+};
+
+// Control characters out of text that code writes to disk. `keepLayout` keeps newline and
+// tab; otherwise they become spaces.
+export function stripControl(text: string, keepLayout: boolean): string {
+  const spaced = keepLayout ? text : text.replace(/[\n\t]/g, " ");
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: strips control characters
+  return spaced.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "");
+}
+
+// At most `max` bytes of UTF-8, never ending inside a character.
+function cutBytes(text: string, max: number): string {
+  const buf = Buffer.from(text, "utf8");
+  if (buf.length <= max) return text;
+  return buf
+    .subarray(0, max)
+    .toString("utf8")
+    .replace(/\uFFFD+$/, "");
+}
 const REENTRY =
   "Earlier stages changed the code since your last turn. Check your stage's work against the current files, fix what no longer holds, and end with the same final JSON object.";
 
@@ -112,6 +145,10 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
   const pending = new Map<StageName, string>(); // what a stage hears when it is visited again
   const deleted = new Set<string>(); // planned paths that develop removed
   const testFiles = new Set<string>(); // every file the test stage wrote
+  let failedStage: StageName | undefined; // the stage that ran out of retries (F2.5)
+  const errorLog: string[] = []; // every stage error of the run, oldest first
+  const stageRecords: string[] = []; // the run's stage records, as JSON lines
+  let diagnosis: Diagnosis | undefined;
 
   const base = {
     runId,
@@ -133,10 +170,14 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
   const spendRetry = (name: StageName, why: string): void => {
     const s = state(name);
     const first = oneLine(why.split("\n")[0] ?? why, 200);
-    if (s.retries >= task.caps.retries)
+    if (s.retries >= task.caps.retries) {
+      failedStage = name;
       throw new Stop("stage_failed", `${name}: out of retries (${task.caps.retries}): ${first}`);
-    if (flowUsed >= flowRetries)
+    }
+    if (flowUsed >= flowRetries) {
+      failedStage = name;
       throw new Stop("stage_failed", `${name}: flow retries used up (${flowRetries}): ${first}`);
+    }
     s.retries++;
     flowUsed++;
   };
@@ -521,6 +562,231 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
     ].join("\n");
   };
 
+  // ---- F2.5: MINERVA on failure. The model reads and returns a finding; code routes it. ----
+
+  const changedFiles = (): string | undefined => {
+    const r = exec("git", ["status", "--porcelain"], { cwd: worktree });
+    return r.status === 0 ? r.stdout : undefined;
+  };
+
+  const diagnosisPrompt = (): string => {
+    const failing = failedStage ? stageDef(failedStage) : undefined;
+    const failingPrompt =
+      failing?.prompt && deps.exists(`${paths.control}/${failing.prompt}`)
+        ? deps.readFile(`${paths.control}/${failing.prompt}`)
+        : "(no prompt file)";
+    // The newest errors and records matter most, so the oldest are dropped first.
+    const errors = errorLog.join("\n");
+    const lastErrors = errors.length > MAX_ERRORS_CHARS ? errors.slice(-MAX_ERRORS_CHARS) : errors;
+    const kept = [...stageRecords];
+    while (kept.length > 1 && kept.join("\n").length > MAX_RECORDS_CHARS) kept.shift();
+    const records = kept.join("\n").slice(-MAX_RECORDS_CHARS);
+    return [
+      deps.readFile(`${paths.control}/${DIAGNOSE.prompt}`).trimEnd(),
+      "",
+      "## Task",
+      `Id: ${task.id}`,
+      `Goal: ${task.goal}`,
+      `Effort: ${task.effort}`,
+      `Lane: ${task.lane}`,
+      "",
+      "## Failing stage",
+      `Name: ${failedStage ?? "unknown"}`,
+      "Prompt file:",
+      failingPrompt,
+      "",
+      "## Last errors",
+      lastErrors || "(none)",
+      "",
+      "## Run records",
+      records || "(none)",
+    ].join("\n");
+  };
+
+  // Runs the read-only session. Returns the final message, or the reason there is none.
+  const diagnosisSession = async (): Promise<{ text: string } | { reason: string }> => {
+    const sessionId = randomUUID();
+    const visit: Visit = {
+      stage: "scope", // unused: the record below is written by hand
+      tokens: noUsage(),
+      turns: 0,
+      files: [],
+      errors: [],
+      outcome: "failed",
+    };
+    let st = emptyStats();
+    let capHit = false;
+    const wallMs = deadline - deps.now().getTime();
+    const before = changedFiles();
+    let reason: string | undefined;
+    let text = "";
+    let session: { exitCode: number; stderr: string; killed: boolean } | undefined;
+    try {
+      session = await deps.claude({
+        args: [
+          "-p",
+          "--output-format",
+          "stream-json",
+          "--verbose",
+          "--model",
+          DIAGNOSE.model,
+          "--max-turns",
+          String(task.caps.turns),
+          "--permission-mode",
+          "dontAsk",
+          "--setting-sources",
+          "project",
+          "--settings",
+          `${paths.control}/${DIAGNOSE.settings}`,
+          "--session-id",
+          sessionId,
+          diagnosisPrompt(),
+        ],
+        cwd: worktree,
+        env: { ...env, ZD_FUNCTION: DIAGNOSE.function, ZD_STAGE: DIAGNOSE.name },
+        wallMs,
+        onLine: (line) => {
+          st = foldEvent(st, line);
+          if (runUsage.output + st.usage.output > task.caps.outputTokens) capHit = true;
+          return !capHit;
+        },
+      });
+    } catch (error) {
+      reason = `the diagnosis session failed: ${oneLine(String(error), 200)}`;
+    }
+    runUsage = sumUsage(runUsage, st.usage);
+    visit.tokens = st.usage;
+    runTurns += st.turns;
+    runToolCalls += st.toolCalls;
+    usageSource = st.usageSource === "result" ? "result" : usageSource;
+    if (session && isUsageLimit(st, session.stderr)) {
+      deps.writeFile(paths.backoff, new Date(deps.now().getTime() + 60 * 60_000).toISOString());
+      reason = "usage limit during the diagnosis";
+    } else if (session && (capHit || session.killed || st.result?.subtype === "error_max_turns")) {
+      reason = `the diagnosis hit a cap (${session.killed ? "wall time" : capHit ? "output tokens" : "turns"})`;
+    } else if (session && (st.result?.isError || st.result === undefined)) {
+      reason = "the diagnosis session ended with an error";
+    }
+    text = st.result?.text ?? "";
+    // The session may read, never write. Compare with the status from before it started.
+    const after = changedFiles();
+    if (before === undefined || after === undefined) {
+      reason ??= "the worktree could not be checked after the diagnosis; the finding is discarded";
+    } else if (before !== after) {
+      reason = "the worktree changed during the diagnosis; the finding is discarded";
+    }
+    const record = {
+      ...base,
+      phase: "stage",
+      stage: DIAGNOSE.name,
+      function: DIAGNOSE.function,
+      model: DIAGNOSE.model,
+      sessionId,
+      tokens: visit.tokens,
+      turns: st.turns,
+      retries: 0,
+      filesWritten: [],
+      outcome: reason ? (capHit || session?.killed ? "interrupted" : "failed") : "passed",
+      errors: reason ? [reason] : [],
+    };
+    deps.appendLog(record);
+    return reason ? { reason } : { text };
+  };
+
+  const proposeFixTask = (finding: Finding): { path: string } | { reason: string } => {
+    const goal = stripControl(finding.fixGoal ?? "", false)
+      .trim()
+      .slice(0, MAX_FIX_GOAL)
+      .trim();
+    if (goal === "") return { reason: "fixGoal is empty after removing control characters" };
+    let id = `${task.id}-fix`.slice(0, 61);
+    for (let n = 2; deps.exists(`${paths.tasks}/${id}.json`); n++) {
+      if (n > MAX_FIX_SUFFIX) return { reason: "too many fix tasks already exist for this task" };
+      const suffix = `-fix-${n}`;
+      id = `${task.id.slice(0, 61 - suffix.length)}${suffix}`;
+    }
+    // Only id, goal and status come from this function; everything else is the failed task's.
+    const proposal = { ...structuredClone(task), id, goal, status: "proposed" };
+    const path = `${paths.tasks}/${id}.json`;
+    deps.writeFile(path, `${JSON.stringify(proposal, null, 2)}\n`);
+    return { path };
+  };
+
+  const writeInboxNote = (detail: string, finding: Finding | undefined, why?: string): string => {
+    const lines = [
+      `# ${task.id}: needs the engineer`,
+      "",
+      `Run: ${runId}`,
+      `Task: ${task.id}`,
+      `Failing stage: ${failedStage ?? "unknown"}`,
+      "Route: engineer",
+      ...(why ? [`Routing failure: ${why}`] : []),
+      `Run detail: ${detail}`,
+      ...(finding
+        ? [
+            "",
+            "## Cause",
+            finding.cause,
+            "",
+            "## Evidence",
+            ...finding.evidence.map((e) => `- ${e}`),
+          ]
+        : []),
+    ];
+    const path = `${paths.inbox}/${runId}.md`;
+    deps.writeFile(path, cutBytes(stripControl(`${lines.join("\n")}\n`, true), MAX_NOTE_BYTES));
+    return path;
+  };
+
+  // Never throws: a diagnosis that breaks leaves the outcome as it was.
+  const diagnose = async (detail: string): Promise<Diagnosis> => {
+    let finding: Finding | undefined;
+    let why: string | undefined;
+    try {
+      if (deadline - deps.now().getTime() <= 0 || runUsage.output >= task.caps.outputTokens) {
+        why = "the run's budget was spent before the diagnosis";
+      } else {
+        const got = await diagnosisSession();
+        if ("reason" in got) {
+          why = got.reason;
+        } else {
+          const parsed = parseFinding(got.text);
+          if (parsed.ok) finding = parsed.value;
+          else why = `the finding is invalid: ${parsed.errors.join("; ")}`;
+        }
+      }
+      if (finding?.route === "fix_task") {
+        const proposed = proposeFixTask(finding);
+        if ("path" in proposed) {
+          log(`diagnosis: fix task proposed at ${proposed.path}`);
+          return { route: "fix_task", cause: cap(finding.cause), output: proposed.path };
+        }
+        why = proposed.reason;
+      }
+      if (finding?.route === "drop") {
+        log("diagnosis: drop; the worktree is kept");
+        return { route: "drop", cause: cap(finding.cause), output: null };
+      }
+      // `engineer`, or a finding that could not be used: a note for the engineer.
+      const output = writeInboxNote(detail, finding, why);
+      log(`diagnosis: note for the engineer at ${output}`);
+      return {
+        route: "engineer",
+        cause: finding ? cap(finding.cause) : null,
+        output,
+        ...(why ? { reason: why } : {}),
+      };
+    } catch (error) {
+      return {
+        route: "engineer",
+        cause: null,
+        output: null,
+        reason: `the diagnosis broke: ${oneLine(String(error), 200)}`,
+      };
+    }
+  };
+  const cap = (cause: string) => oneLine(cause, MAX_CAUSE_LOG);
+
   try {
     const until = backoffUntil(paths, deps);
     if (until) {
@@ -575,7 +841,9 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
         if (failure) visit.errors.push(failure);
         visit.outcome = result === "pass" ? "passed" : "failed";
       } finally {
-        deps.appendLog({
+        const errors = visit.errors.map((e) => compressOutput(e, 40, 2000));
+        for (const e of errors) errorLog.push(`[${def.name}] ${e}`);
+        const record = {
           ...base,
           phase: "stage",
           stage: def.name,
@@ -587,8 +855,10 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
           retries: s.retries,
           filesWritten: visit.files,
           outcome: visit.outcome,
-          errors: visit.errors.map((e) => compressOutput(e, 40, 2000)),
-        });
+          errors,
+        };
+        stageRecords.push(JSON.stringify(record));
+        deps.appendLog(record);
       }
       const next = nextStage(def.name, result);
       if (result !== "pass" && next !== "done") {
@@ -612,6 +882,8 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
       outcome = "error";
       detail = error instanceof Error ? error.message : String(error);
     }
+    // F2.5: only a stage that ran out of retries is diagnosed, once, before the final record.
+    if (outcome === "stage_failed") diagnosis = await diagnose(detail ?? "");
     return outcome;
   } finally {
     deps.appendLog({
@@ -638,6 +910,7 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
       hookDenials: readDenials(paths, deps, runId),
       outcome,
       detail,
+      ...(diagnosis ? { diagnosis } : {}),
       pr,
       worktree,
     });
