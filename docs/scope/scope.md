@@ -11,7 +11,7 @@ Written 2026-12-09 by DEMETER (scope). Fresh start: an earlier attempt was delib
 | 1 | Pilot pipeline | The factory gates its own repo: bot identity, ruleset, SOBECK, hooks, green auto-merge | N2 (green) | Done (2026-12-10): exit report in `docs/pilot/slice-1-exit.md` |
 | 2 | Deterministic task flow | One task goes from spec to merged PR through code-driven stages | N2 | Done (2026-12-10): exit report in `docs/pilot/slice-2-exit.md` |
 | 3 | Measure and run unattended | Metrics, promotion engine, eval suite, capped night loop | N2 | Done (2026-12-10): exit report in `docs/pilot/slice-3-exit.md` |
-| 4 | Yellow lane | Cross-model review gate; yellow auto-merges once promoted | N3 (yellow) | Not started |
+| 4 | Yellow lane | Cross-model review gate; yellow auto-merges once promoted | N3 (yellow) | In progress: architecture in `docs/architecture/slice-4.md` |
 | 5 | Second repo | A second repo runs on the factory | N2 → N3 | Not started |
 | 6 | Self-planned backlog | Agent proposes and orders its own backlog | N4 | Not started |
 
@@ -235,6 +235,7 @@ Goal: business-logic changes can merge without the engineer, once the metrics ea
 
 **F4.4 Yellow exit check**
 - [ ] The yellow lane in `project-zero-dawn` reached N3 through the F3.2 promotion engine, not by hand.
+- The engineer decided on 2026-12-10 that F4.4 may stay open while slice 5 starts. It closes when the promotion engine's PR merges.
 
 ### Slice 5: Second repo (A8)
 
