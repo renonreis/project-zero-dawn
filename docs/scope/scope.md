@@ -12,6 +12,7 @@ Written 2026-12-09 by DEMETER (scope). Fresh start: an earlier attempt was delib
 | 2 | Deterministic task flow | One task goes from spec to merged PR through code-driven stages | N2 | Done (2026-12-10): exit report in `docs/pilot/slice-2-exit.md` |
 | 3 | Measure and run unattended | Metrics, promotion engine, eval suite, capped night loop | N2 | Done (2026-12-10): exit report in `docs/pilot/slice-3-exit.md` |
 | 4 | Yellow lane | Cross-model review gate; yellow auto-merges once promoted | N3 (yellow) | Done except F4.4 (2026-12-10): exit report in `docs/pilot/slice-4-exit.md`; F4.4 waits for the yellow promotion |
+| 4.5 | Direction before build | Every behaviour decision has an owner before the build; open questions park the task; the review is measured | N2 (no level change) | Not started |
 | 5 | Second repo | A second repo runs on the factory | N2 → N3 | Not started |
 | 6 | Self-planned backlog | Agent proposes and orders its own backlog | N4 | Not started |
 
@@ -80,8 +81,19 @@ They never appear as personas in prompts. No art or logos from the game.
 - From `jsmastery-pro/skills`: fixed file ownership per function; an acceptance-criteria thread from spec to test; a skill size linter in CI.
 - From harnaissance: a worktree per task; an executable definition of done; retry with compressed errors only; a JSONL run log with tokens and tool calls; an eval suite replayed from fixed commits against a baseline; cost caps and usage-limit backoff.
 - From a third evaluated source: only the gate as a program and the declarative risk file.
+- From Tech Leads Club's [`agent-skills`](https://github.com/tech-leads-club/agent-skills) (skills under CC-BY-4.0): settle every product decision and "what must never happen" before the plan (`tlc-spec-lean`); a finding cites `file:line` evidence or is not made, and the review skips what tooling already catches (`the-judge`).
+- From Fabio Akita's [`my-skills`](https://github.com/akitaonrails/my-skills) (no license, so ideas only): an evidence path for each claim (`verification-planning`); audit a ticket and get a human answer before building it.
+- From Thiago Xikota's talk ["O AI slop começa antes do código"](https://thiagoxikota.com/frontin/) (Front in Floripa 2026): the premise behind D12.
+- From Lucas Montano's PR quality pipeline (a talk): one aggregator check over fast checks; checks declared blocking or advisory; one summary comment per PR; inspecting the artifact that ships.
+- From Vinícius Lana's [talk on the harness learning curve](https://www.youtube.com/watch?v=yXS85cv5B5o) (Front in Floripa 2026): a map of where a harness is weak. Here that is scores, routing and input guardrails.
+
+The last five are credited as sources of ideas only, with a link. No text was copied from them (A13).
 
 **Why:** these ideas were each judged on their own merits and fit D2 to D7. Everything else in those sources was left out on purpose.
+
+### D12. No one asked for it. The model decided.
+Without direction a model falls back on its prior: the most common pattern it has seen. Every decision a request leaves open is filled silently with that default. So every product or behaviour decision has an owner and is written down before the build. A behaviour choice that no one asked for is a defect, not initiative.
+**Why:** builders reported 8 to 17 unasked choices per PR in slices 2 and 3, some of them security-relevant, and the engineer saw most of them only in long PR bodies. D2 controls when the model runs; D12 controls what it may decide on its own.
 
 ## Engineer answers (2026-12-09)
 
@@ -97,6 +109,14 @@ They never appear as personas in prompts. No art or logos from the game.
 | A8 | Which repo comes second? | **Chosen.** The name is kept out of this public repo (see [Project registry](#project-registry)). | Slice 5 targets a repo with real yellow and red areas. |
 | A9 | GitHub does not let anyone approve their own PR. How do the engineer's own red PRs merge? | **The engineer is the only bypass actor on the `main` ruleset, in pull-request-only mode.** | No direct pushes, ever. Every bypass happens on a PR and leaves a trace. The bot is never a bypass actor (F1.4). |
 | A10 | Who owns the GitHub App, and what is it called? | **The engineer's personal account owns it, under a neutral name.** | The engineer creates the App (F1.1). The name uses no names from the game and must be unique on GitHub. |
+
+## Engineer answers (2026-12-10)
+
+| # | Question | Answer | Consequence |
+|---|---|---|---|
+| A11 | When does the D12 work happen? | **In a short slice before slice 5**, not inside it. | Slice 5 moves the factory to a product repo, where spec gaps cost more. Slice 4.5 comes first and keeps the later slice numbers. |
+| A12 | What does GAIA do when a spec or plan lists questions that are the engineer's to answer? | **It stops the task and waits for the engineer**, as in the red lane. It never goes on with the model's recommendation. | The task stays parked until the engineer answers (F4.5.2). |
+| A13 | May this public repo credit the new sources? | **Yes, as sources of ideas only, with a link and no copied text:** Tech Leads Club, Thiago Xikota, Fabio Akita, Lucas Montano and Vinícius Lana. | D11 lists them. This is the OK that `AGENTS.md` asks for before new attribution. |
 
 ## Slices
 
@@ -236,6 +256,39 @@ Goal: business-logic changes can merge without the engineer, once the metrics ea
 **F4.4 Yellow exit check**
 - [ ] The yellow lane in `project-zero-dawn` reached N3 through the F3.2 promotion engine, not by hand.
 - The engineer decided on 2026-12-10 that F4.4 may stay open while slice 5 starts. It closes when the promotion engine's PR merges.
+
+### Slice 4.5: Direction before build (N2, no level change)
+
+Goal: every product and behaviour decision has an owner and is written down before the build (D12). This lands before slice 5, where a silent default in a product repo costs more (A11).
+
+**F4.5.1 Firmer specs**
+- [ ] The `scope` and `architect` stage prompts require a "must never happen" section: outcomes that are wrong even if every criterion passes.
+- [ ] Both prompts walk a fixed edge-case checklist: empty input, limits and time windows, rename and delete, truncation, the identity of whoever wrote an input (a label, a status, a comment), and the fail-closed default.
+- [ ] Every acceptance criterion names its evidence path: what must become true, what could make a confident pass wrong, and the cheapest check that shows it.
+- [ ] Code checks that the spec has these sections before the task advances (D2). A spec without them fails the stage.
+
+**F4.5.2 Open questions park the task (A12)**
+- [ ] The `scope` and `architect` stages return an `openQuestions` list in their JSON, and code validates it.
+- [ ] When the list is not empty, GAIA parks the task for the engineer, as it does for the red lane, and runs no later stage.
+- [ ] The task resumes only after the engineer answers. The model's recommendation is never applied in place of an answer.
+- [ ] A missing or malformed list counts as not empty (fail-closed). Tests cover an empty list, a non-empty one and a malformed one.
+
+**F4.5.3 Choices sorted by kind**
+- [ ] Builders sort every choice the spec did not cover into implementation or behaviour. A safety-relevant choice counts as behaviour.
+- [ ] Only behaviour choices go into the PR's TL;DR. Implementation choices stay in the body.
+- [ ] The metrics report (F3.1) shows unasked behaviour choices per PR.
+
+**F4.5.4 Review eval**
+- [ ] A fixed set of review fixtures holds PRs with a planted bug and clean PRs.
+- [ ] Code measures, for each reviewer model, the recall on planted bugs and the false blocks on clean PRs, against a stored baseline.
+- [ ] The review prompt requires `file:line` evidence for every finding, or no finding. It does not report what the checks already catch (format, lint, types).
+- [ ] A change to the review prompt runs this eval and shows no regression before it can merge (as in F3.3).
+- Why: slice 4 proved the review only on a one-line PR with 0 findings.
+
+**Not in this slice** (from the same sources, A13):
+- In slice 5: checks declared blocking or advisory in the policy file, one summary comment per PR, and inspecting the artifact that ships.
+- Before slice 6: input guardrails against prompt injection from issue and PR text, and a reflect loop that turns repeated failures into rules.
+- After slice 5: a model matrix per function, and an audit of the combined `main` after several merges.
 
 ### Slice 5: Second repo (A8)
 
