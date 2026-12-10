@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { NIGHT_DEFAULTS, parseConfig } from "../../src/queue/config.ts";
 import { caffeinateCommand, night } from "../../src/queue/night.ts";
+import type { PrState } from "../../src/queue/state.ts";
 import { fakeTick, memoryLock, NOW, task } from "./fixtures.ts";
 
 const many = (n: number) =>
@@ -119,6 +120,7 @@ test("config: a missing file gives the defaults", () => {
     maxRuns: 6,
     maxOutputTokens: 400000,
     maxConsecutiveFailures: 2,
+    maxIdleMinutes: 15,
   });
   assert.deepEqual(parseConfig("{}"), { ok: true, night: NIGHT_DEFAULTS });
 });
@@ -148,4 +150,50 @@ test("caffeinate: re-executes once, and not again or when it is missing", () => 
   assert.equal(first?.cmd, "caffeinate");
   assert.equal(caffeinateCommand(first?.env ?? {}, true, "/node", ["q.ts", "night"]), undefined);
   assert.equal(caffeinateCommand({}, false, "/node", ["q.ts", "night"]), undefined);
+});
+
+test("night: waits for open green PRs to merge, then runs the unblocked task", async () => {
+  const dep = task("after", { dependsOnPr: [9] });
+  const prs = new Map<number, PrState>([[9, { number: 9, state: "open", red: false }]]);
+  let sleeps = 0;
+  const f = fakeTick([dep], { prs, outcomes: { after: { outcome: "pr_opened", tokens: 5 } } });
+  const realSleep = f.deps.sleep;
+  f.deps.sleep = async (ms) => {
+    sleeps++;
+    if (sleeps === 2) prs.set(9, { number: 9, state: "merged", red: false });
+    await realSleep?.(ms);
+  };
+  const r = await night(f.deps, NIGHT_DEFAULTS);
+  assert.equal(sleeps, 2);
+  assert.deepEqual(f.started, ["after"]);
+  assert.equal(r.stopReason, "no_ready_task");
+});
+
+test("night: gives up after maxIdleMinutes when green PRs never merge", async () => {
+  const dep = task("after", { dependsOnPr: [9] });
+  const prs = new Map<number, PrState>([[9, { number: 9, state: "open", red: false }]]);
+  const f = fakeTick([dep], { prs });
+  const r = await night(f.deps, { ...NIGHT_DEFAULTS, maxIdleMinutes: 5 });
+  assert.equal(r.stopReason, "no_ready_task");
+  assert.ok(r.endedAt.getTime() - r.startedAt.getTime() >= 5 * 60_000);
+  assert.deepEqual(f.started, []);
+});
+
+test("night: a red PR blocker never keeps the loop waiting", async () => {
+  const dep = task("after", { dependsOnPr: [9] });
+  const prs = new Map<number, PrState>([[9, { number: 9, state: "open", red: true }]]);
+  let sleeps = 0;
+  const f = fakeTick([dep], { prs });
+  f.deps.sleep = async () => {
+    sleeps++;
+  };
+  const r = await night(f.deps, NIGHT_DEFAULTS);
+  assert.equal(sleeps, 0);
+  assert.equal(r.stopReason, "no_ready_task");
+});
+
+test("night config: maxIdleMinutes defaults to 15 and accepts 0", () => {
+  assert.equal(NIGHT_DEFAULTS.maxIdleMinutes, 15);
+  const r = parseConfig(JSON.stringify({ night: { maxIdleMinutes: 0 } }));
+  assert.ok(r.ok);
 });

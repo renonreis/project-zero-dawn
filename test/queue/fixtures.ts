@@ -108,6 +108,9 @@ export function fakeTick(
     },
     now: () => new Date(clock),
     log: () => {},
+    sleep: async (ms: number) => {
+      clock += ms;
+    },
     ...over,
   };
   return { deps, runs, claims, started, written, advance: (ms: number) => (clock += ms) };

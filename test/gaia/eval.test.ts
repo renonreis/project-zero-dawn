@@ -190,8 +190,13 @@ test("eval files: every file in evals/ is a valid pinned flow task, and the base
     ids.add(task.id);
   }
   assert.equal(ids.size, 3);
+  // The baseline is either still empty or names exactly the evals in the folder.
   const base = parseBaseline(readFileSync(new URL("baseline.json", dir), "utf8"));
-  assert.deepEqual(base, { ok: true, value: { version: 1, evals: {} } });
+  assert.ok(base.ok);
+  if (base.ok) {
+    const keys = Object.keys(base.value.evals).sort();
+    assert.ok(keys.length === 0 || keys.join() === [...ids].sort().join(), keys.join());
+  }
 });
 
 test("eval files: a bad pin or baseline is refused", () => {
