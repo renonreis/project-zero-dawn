@@ -579,6 +579,8 @@ test("review: a usage limit posts no status; the head moving posts nothing", asy
   const out3 = await go(fetchMoved);
   assert.equal(fetchMoved.sessions.length, 0);
   assert.ok(out3.errors.some((e) => /moved while it was read/.test(e)));
+  // The required set was not known yet, so no reviewer gets a failure it may not need.
+  assert.equal(fetchMoved.statuses().length, 0);
 });
 
 test("review: the outcome reports the output tokens and a usage limit", async () => {
