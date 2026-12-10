@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import {
   FEATURE_FLOW,
@@ -411,6 +414,50 @@ test("flow run: develop writing an unplanned file triggers a retry in the same s
   assert.match(prompt, /src\/evil\.ts/);
   assert.ok(prompt.length < 600, "only the compressed errors");
   assert.equal(f.commits.length, 5, "the bad attempt is not committed");
+});
+
+test("flow run: a stage writing outside its ownership triggers a retry (second gate)", async () => {
+  // A control copy whose map denies apollo its own files: the stage rule alone would pass.
+  const dir = mkdtempSync(join(tmpdir(), "zd-own-"));
+  try {
+    mkdirSync(join(dir, "policy"), { recursive: true });
+    cpSync("policy/risk.json", join(dir, "policy/risk.json"));
+    writeFileSync(
+      join(dir, "policy/ownership.json"),
+      JSON.stringify({ version: 1, functions: { apollo: ["docs/runbook/**"] } }),
+    );
+    const f = flowFake();
+    const outcome = await runFlow(mkTask({}, { retries: 1 }), { ...PATHS, control: dir }, f.deps);
+    assert.equal(outcome, "stage_failed");
+    // scope (demeter) is the first stage and the map lists no demeter.
+    assert.match(String(finalOf(f)?.detail), /^scope: out of retries/);
+    assert.match(
+      f.claudeCalls.filter((c) => c.stage === "scope")[1]?.args.at(-1) ?? "",
+      /outside the files demeter owns/,
+    );
+    assert.equal(f.commits.length, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("flow run: an unreadable ownership map fails every write", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "zd-own-"));
+  try {
+    mkdirSync(join(dir, "policy"), { recursive: true });
+    cpSync("policy/risk.json", join(dir, "policy/risk.json"));
+    writeFileSync(join(dir, "policy/ownership.json"), "{ not json");
+    const f = flowFake();
+    const outcome = await runFlow(mkTask({}, { retries: 1 }), { ...PATHS, control: dir }, f.deps);
+    assert.equal(outcome, "stage_failed");
+    assert.match(
+      f.claudeCalls.filter((c) => c.stage === "scope")[1]?.args.at(-1) ?? "",
+      /no write is allowed \(ownership invalid/,
+    );
+    assert.equal(f.commits.length, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("flow run: a planned file that is missing after develop triggers a retry", async () => {

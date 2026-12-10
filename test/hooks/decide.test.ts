@@ -8,15 +8,24 @@ import {
   type PreContext,
   secretPathReason,
 } from "../../src/hooks/decide.ts";
+import { parseOwnership } from "../../src/policy/ownership.ts";
 import { parsePolicy } from "../../src/policy/policy.ts";
-import { fakeGithubToken, realPolicy } from "../helpers.ts";
+import { fakeGithubToken, realOwnership, realPolicy } from "../helpers.ts";
 
 const ROOT = "/work/run-1";
 const HOME = "/Users/eng";
 const GAIA: Env = { ZD_RUN_ID: "run-1", ZD_TASK_LANE: "green" };
 
 function ctx(env: Env, extra: Partial<PreContext> = {}): PreContext {
-  return { env, policy: realPolicy, root: ROOT, realpath: (p) => p, home: HOME, ...extra };
+  return {
+    env,
+    policy: realPolicy,
+    ownership: realOwnership,
+    root: ROOT,
+    realpath: (p) => p,
+    home: HOME,
+    ...extra,
+  };
 }
 const edit = (file_path: string, new_string = "x") => ({
   tool_name: "Edit",
@@ -87,6 +96,54 @@ test("gaia: missing or invalid task lane fails closed", () => {
 test("gaia: an unreadable policy makes every file red", () => {
   const broken = ctx(GAIA, { policy: parsePolicy("nope") });
   assert.equal(decidePreToolUse(edit(`${ROOT}/docs/a.md`), broken).action, "deny");
+});
+
+const STAGE: Env = { ...GAIA, ZD_FUNCTION: "hephaestus", ZD_STAGE: "develop" };
+
+test("gaia with ZD_FUNCTION: edits inside the function's files pass, others are denied", () => {
+  assert.equal(decidePreToolUse(edit(`${ROOT}/src/a.ts`), ctx(STAGE)).action, "allow");
+  assert.equal(decidePreToolUse(edit("src/.hidden.ts"), ctx(STAGE)).action, "allow");
+  for (const path of ["test/a.test.ts", "docs/guides/g.md", "README.md", "package.json"]) {
+    const d = decidePreToolUse(edit(`${ROOT}/${path}`), ctx(STAGE));
+    assert.equal(d.action, "deny", path);
+    assert.match(d.reason, /owned by "hephaestus"/);
+  }
+  const tests = { ...STAGE, ZD_FUNCTION: "artemis" };
+  assert.equal(decidePreToolUse(edit(`${ROOT}/test/a.test.ts`), ctx(tests)).action, "allow");
+  assert.equal(decidePreToolUse(edit(`${ROOT}/src/a.ts`), ctx(tests)).action, "deny");
+  const write = { tool_name: "Write", tool_input: { file_path: `${ROOT}/test/x.ts`, content: "" } };
+  assert.equal(decidePreToolUse(write, ctx(STAGE)).action, "deny");
+  const note = { tool_name: "NotebookEdit", tool_input: { notebook_path: `${ROOT}/a.ipynb` } };
+  assert.equal(decidePreToolUse(note, ctx(STAGE)).action, "deny");
+});
+
+test("gaia with ZD_FUNCTION: the lane still applies inside the owned files", () => {
+  const d = decidePreToolUse(edit(`${ROOT}/src/sobeck/run.ts`), ctx(STAGE));
+  assert.equal(d.action, "deny");
+  assert.match(d.reason, /red but this task is green/);
+});
+
+test("gaia with ZD_FUNCTION: an unknown function, an unreadable map and an empty value deny", () => {
+  for (const fn of ["nobody", "eleuthia", ""]) {
+    const env = { ...STAGE, ZD_FUNCTION: fn };
+    assert.equal(decidePreToolUse(edit(`${ROOT}/src/a.ts`), ctx(env)).action, "deny", fn);
+  }
+  const broken = ctx(STAGE, { ownership: parseOwnership("nope") });
+  const d = decidePreToolUse(edit(`${ROOT}/src/a.ts`), broken);
+  assert.equal(d.action, "deny");
+  assert.match(d.reason, /ownership invalid/);
+});
+
+test("gaia without ZD_FUNCTION: ownership is not applied", () => {
+  assert.equal(decidePreToolUse(edit(`${ROOT}/docs/a.md`), ctx(GAIA)).action, "allow");
+  const broken = ctx(GAIA, { ownership: parseOwnership("nope") });
+  assert.equal(decidePreToolUse(edit(`${ROOT}/docs/a.md`), broken).action, "allow");
+});
+
+test("interactive: ZD_FUNCTION and the ownership map change nothing", () => {
+  const env = { ZD_FUNCTION: "hephaestus" };
+  const broken = ctx(env, { ownership: parseOwnership("nope") });
+  assert.equal(decidePreToolUse(edit(`${ROOT}/docs/a.md`), broken).action, "allow");
 });
 
 test("gaia: garbage input is denied", () => {
