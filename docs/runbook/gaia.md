@@ -71,6 +71,29 @@ A run does these steps in order:
 5. Checks the lane of the diff against the control copy's `policy/risk.json`.
 6. Runs each `doneWhen` command in a sandbox with a scrubbed environment.
 7. Commits, pushes and opens the PR as the bot, with the labels `lane:<lane>` and `zd:<function>`.
+8. If the PR is yellow (the lane of its changed files under main's policy), reviews it in the same run, within what is left of the run's caps. The review never changes the outcome: `pr_opened` stays, and the final record has a `review` field that says what happened. A dry run (eval) never does this step.
+
+## Review a PR
+
+```sh
+pnpm gaia review --pr <n> [--again]
+```
+
+This runs the cross-model review (F4.1) of an open PR on `main`. The contrasting model of each commit's author reads the diff and answers with findings. GAIA posts one commit status per reviewer on the head SHA (`review/opus`, `review/sonnet`) as the bot, and one PR comment with the findings. Any `high` finding blocks, and so does a review that is missing or invalid.
+
+- A reviewer that already has a bot status on the head SHA is skipped. `--again` runs it once more and rewrites the comment. Only you start `--again`: each attempt costs quota and shows in the metrics.
+- A PR with a symlink is not reviewed; the status is `failure`.
+- A usage limit posts no status, so a later review can still run. Any other incomplete review posts `failure`.
+- If the PR head moves during the review, nothing is posted. Run it again.
+- Exit code 0 means every reviewer passed. Anything else is 1, and 2 is a usage error.
+
+The night loop runs the same command for yellow PRs that lack a status (see `night.md`).
+
+## Resolve a held yellow PR
+
+A yellow PR is held until a code owner approves it or it clears by itself. Today yellow is at level 2 in `policy/levels.json`, so it is always held: read the SOBECK check and the review comment, then approve the current head if you agree. An approval clears it even when a review has a blocking finding, so read the findings first.
+
+After the level reaches 3, a yellow PR clears alone only when every required `review/*` status and the `eval` status (if the PR touches `evalGate` paths) are `success` and made by the bot. If one is missing, run `pnpm gaia review --pr <n>` (or `pnpm gaia eval run --pr <n>`). If one is `failure`, fix the PR, or approve the head. A push makes new statuses necessary, because they belong to a head SHA.
 
 ## Outcomes
 
@@ -90,7 +113,7 @@ Worktrees are removed only after `pr_opened`. For every other outcome the worktr
 
 All logs are in `~/.zero-dawn/runs/`.
 
-- `YYYY-MM.jsonl`: one JSON record per line. Each run writes a `started` record, then a `final` record (even after an error). The final record has `runId`, `function`, `task`, `lane`, `model`, `controlSha`, `tokens`, `toolCalls`, `turns`, `durationMs`, `retries`, `hookDenials`, `outcome`, `detail`, `pr` and `worktree`.
+- `YYYY-MM.jsonl`: one JSON record per line. Each run writes a `started` record, then a `final` record (even after an error). The final record has `runId`, `function`, `task`, `lane`, `model`, `controlSha`, `tokens`, `toolCalls`, `turns`, `durationMs`, `retries`, `hookDenials`, `outcome`, `detail`, `pr` and `worktree`. A run that reviewed its own yellow PR also has `review`, and the review's output tokens are part of `tokens`. Each review attempt writes its own record with `kind: "review"` and no `phase`.
 - `<runId>.denials.jsonl`: the tool calls the hooks denied in that run. They are copied into `hookDenials` in the final record.
 
 The run id is the start time with `:` and `.` changed to `-`, then `-<task-id>`. GAIA also prints one line, `gaia: <outcome>: <detail> <pr url>`, to the terminal.

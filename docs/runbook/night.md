@@ -26,6 +26,19 @@ A task file in `~/.zero-dawn/tasks/` joins the queue with three extra fields:
 - `node src/queue/main.ts tick --now` does the same and then starts **one** ready task. Only the engineer runs this.
 - `node src/queue/main.ts night` runs the loop under `caffeinate -i` (idle sleep only). It stops at the first of: a usage limit, the time cap, the run cap, the token cap, two failed runs in a row, or no ready task. Then it writes `~/.zero-dawn/reports/morning-<date>.md`.
 
+### Reviews and evals of open PRs
+
+When the loop has no ready task left (or stops on failed runs), it reads the open bot PRs again, after the safe rebase, and runs two kinds of work under the same caps:
+
+1. **Review.** For each PR that SOBECK calls yellow and that lacks a bot-created `review/*` status for any required reviewer on its head: `gaia review --pr <n>`. There is no `--again`, so a head that already has a status is never reviewed twice by the loop.
+2. **Eval.** For each bot PR that touches `evalGate` paths and has no bot-created `eval` status on its head: `gaia eval run --pr <n>`. Evals run after the reviews.
+
+Each one counts as a run and its output tokens count toward the caps. The loop stops this step at the first usage-limit signal, a back-off, or a spent cap. A loop that already stopped on a cap or a usage limit does none of it. A PR that cannot be read, or that has no SOBECK verdict yet, is skipped and listed in the summary. If main's policy cannot be read, no eval is planned.
+
+The 5-minute tick never does any of this: it calls no model.
+
+The morning summary has a section, "Reviews and evals of open PRs", with each PR, the kind, the outcome and the tokens.
+
 States: `waiting` (names what it waits on; a red PR means you are the blocker), `ready`, `blocked` (a dependency PR was closed unmerged), `done`, `needs-engineer` (its one attempt did not open a PR).
 
 ## Caps

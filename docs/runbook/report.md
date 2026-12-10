@@ -34,11 +34,13 @@ It applies the rule from `src/report/promotion.ts`. A lane qualifies when all of
 - at least 20 agent PRs merged after the last commit that touched `policy/levels.json`, each at least 14 days ago;
 - none of those PRs is the target of a revert or an escape;
 - none of those PRs has an open suspect (see below), and the suspects could be read;
-- the lane's effective level is 1. The only moves are green 1 to 2 and yellow 1 to 2.
+- the lane's effective level allows a move. The legal moves are green 1 to 2, yellow 1 to 2 and yellow 2 to 3. Green never goes past 2. Yellow 2 to 3 is offered only while `YELLOW_AUTO_ENABLED` is on in `src/sobeck/config.ts`.
 
 With `--dry-run`, or when no lane qualifies, it only prints. Otherwise, for each lane that qualifies, it acts as the bot. It makes a scratch worktree from `origin/main`, writes `policy/levels.json`, commits with the `Zd-*` trailers, pushes `zd/aether/promote-<lane>-<date>` and opens a PR labelled `lane:red` and `zd:aether`. The new level is the effective level plus 1, never the file level plus 1. The PR body lists the file level, the effective level and every qualifying PR with its task id, merge date and diff size.
 
 The PR is red, so SOBECK holds it for the engineer. A read error anywhere proposes nothing. When a demotion holds a lane below a level the file already states, nothing is opened, because the file would not change: edit it by hand if you agree.
+
+Yellow 2 to 3 is the one that lets SOBECK clear a yellow PR without an approval. Even then, a yellow PR clears alone only with a passing `review/*` status from the bot for each required reviewer, a passing `eval` status when it touches `evalGate` paths, and every other rule of the gate. Merging the promotion PR is your decision, as for any level.
 
 The commit uses `Zd-Model: claude-none`, because the commit-msg hook accepts only `claude-*` values.
 
