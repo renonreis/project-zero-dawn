@@ -33,6 +33,7 @@ It applies the rule from `src/report/promotion.ts`. A lane qualifies when all of
 
 - at least 20 agent PRs merged after the last commit that touched `policy/levels.json`, each at least 14 days ago;
 - none of those PRs is the target of a revert or an escape;
+- none of those PRs has an open suspect (see below), and the suspects could be read;
 - the lane's effective level is 1. The only moves are green 1 to 2 and yellow 1 to 2.
 
 With `--dry-run`, or when no lane qualifies, it only prints. Otherwise, for each lane that qualifies, it acts as the bot. It makes a scratch worktree from `origin/main`, writes `policy/levels.json`, commits with the `Zd-*` trailers, pushes `zd/aether/promote-<lane>-<date>` and opens a PR labelled `lane:red` and `zd:aether`. The new level is the effective level plus 1, never the file level plus 1. The PR body lists the file level, the effective level and every qualifying PR with its task id, merge date and diff size.
@@ -40,3 +41,20 @@ With `--dry-run`, or when no lane qualifies, it only prints. Otherwise, for each
 The PR is red, so SOBECK holds it for the engineer. A read error anywhere proposes nothing. When a demotion holds a lane below a level the file already states, nothing is opened, because the file would not change: edit it by hand if you agree.
 
 The commit uses `Zd-Model: claude-none`, because the commit-msg hook accepts only `claude-*` values.
+
+## Suspects
+
+A suspect is a doubt about a merged agent PR in the green or yellow lane. It never demotes. It blocks promotion of its lane until a code owner labels **the suspected PR**:
+
+- `not-escape` dismisses every suspect on that PR;
+- `escaped-bug` confirms it. With no `Escape-of: #<n>` line in its body, the PR counts as the escape of itself, and SOBECK demotes its lane.
+
+If both labels stand, `escaped-bug` wins. Create the `not-escape` label the first time you need it.
+
+The three signals are:
+
+- **rework:** within 14 days after the PR merged, a commit of another PR (or of no PR) changed or deleted lines the PR wrote, by `git blame`. Markdown files and reverts are ignored;
+- **criterion:** within the same 14 days, a commit removed or reworded an `AC-<id>-<n>` line of a spec that the PR's `Zd-Spec` trailer names;
+- **eval:** a suite run on `main` (`eval run` without `--pr`) regressed, and exactly one agent PR touched the `evalGate` paths between the baseline commit and that run. Zero or several PRs leave a note instead. Suite records older than 30 days are not bisected again.
+
+`metrics` and the morning summary list the open suspects. The reader uses local git, so run it from a clone: it runs `git fetch origin main` first. Any read error blocks both lanes, and nothing is proposed.
