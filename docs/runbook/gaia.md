@@ -1,0 +1,110 @@
+# GAIA runbook
+
+GAIA v0 runs one task from spec to PR. Only the engineer writes task files and starts runs. There are no night loops before slice 3 (A4).
+
+## Write a task file
+
+Put one JSON file at `~/.zero-dawn/tasks/<task-id>.json`. It lives outside the repo because `doneWhen` holds shell commands that GAIA runs. The file name must match the id you pass to `pnpm gaia run`.
+
+```json
+{
+  "id": "docs-runbook-gaia",
+  "function": "apollo",
+  "lane": "green",
+  "spec": "docs/scope/scope.md",
+  "model": "claude-sonnet-5-5",
+  "goal": "Write docs/runbook/gaia.md ...",
+  "effort": "Medium. Only docs/runbook/gaia.md.",
+  "doneWhen": [
+    { "label": "runbook exists", "run": "test -s docs/runbook/gaia.md" },
+    { "label": "repo checks pass", "run": "pnpm check && pnpm test" }
+  ],
+  "context": ["src/gaia/task.ts"],
+  "caps": { "turns": 40, "wallMinutes": 20, "outputTokens": 200000, "retries": 2 }
+}
+```
+
+### Fields
+
+| Field | Required | Rule |
+| --- | --- | --- |
+| `id` | yes | Lowercase letters, digits and dashes. Starts with a letter or digit. At most 61 characters. The branch is `zd/<function>/<id>`. |
+| `function` | yes | One of `demeter`, `poseidon`, `eleuthia`, `hephaestus`, `hades`, `artemis`, `apollo`, `aether`, `minerva`. |
+| `lane` | yes | `green`, `yellow` or `red`. The highest lane the change may reach. |
+| `spec` | yes | A path or URL with no spaces. It goes into the `Zd-Spec` trailer. |
+| `model` | yes | A `claude-*` id: `claude-` followed by lowercase letters, digits, dots or dashes. |
+| `goal` | yes | Non-empty text. |
+| `effort` | yes | Non-empty text. |
+| `doneWhen` | yes | A non-empty list of `{ "label", "run" }`. Both must be non-empty. Each `run` is a shell command. |
+| `context` | no | Repo-relative file paths, read from the worktree and put in the prompt. No absolute paths and no `..`. Default: none. |
+| `caps` | no | See below. Any key you leave out takes its default. |
+
+### Caps
+
+| Cap | Default | Allowed |
+| --- | --- | --- |
+| `turns` | 40 | integer, 1 to 200 |
+| `wallMinutes` | 20 | integer, 1 to 120 |
+| `outputTokens` | 200000 | integer, 1 to 1000000 |
+| `retries` | 2 | integer, 0 to 5 |
+
+`retries` is how many times GAIA resumes the model session after a failed `doneWhen`. The other caps apply to the whole run.
+
+The prompt has three sections: Goal, Effort, and Done when (each `doneWhen` item as a checkbox with its command), then the `context` files. The model is told to edit files only. GAIA commits, pushes and opens the PR.
+
+## Start a run
+
+From your checkout:
+
+```sh
+pnpm gaia run <task-id>
+```
+
+Exit code 0 means `pr_opened`. Exit code 1 means any other outcome. Exit code 2 means the task file is missing or invalid (the errors are printed) and nothing ran.
+
+A run does these steps in order:
+
+1. Stops with `usage_limit` if a back-off is active.
+2. Refreshes the pinned control copy of `origin/main` at `~/.zero-dawn/control`. Hooks, policy, settings and sandbox all run from it.
+3. Creates a worktree on `zd/<function>/<id>` from `origin/main`, in a `zd-runs` folder next to your checkout, and installs dependencies.
+4. Runs the model in the worktree.
+5. Checks the lane of the diff against the control copy's `policy/risk.json`.
+6. Runs each `doneWhen` command in a sandbox with a scrubbed environment.
+7. Commits, pushes and opens the PR as the bot, with the labels `lane:<lane>` and `zd:<function>`.
+
+## Outcomes
+
+| Outcome | Meaning | What to do |
+| --- | --- | --- |
+| `pr_opened` | All `doneWhen` checks passed. The branch is pushed and the PR is open. The worktree is removed. | Review the PR. Red paths need a human review. |
+| `done_when_failed` | A check still failed after `retries` resumes. The detail lists the failing labels. | Open the kept worktree. Fix the task, the checks or the spec, then run again. |
+| `lane_exceeded` | The diff is in a higher lane than the task's `lane`. Nothing from the worktree ran. The detail holds the reason from the policy. | Check the diff. Raise `lane` only if the change belongs there (red needs a human review), or narrow the goal. |
+| `cap_reached` | A cap was hit: wall time, output tokens or turns (the detail says which). The model was stopped. | Narrow the goal, or raise the cap within its limit. |
+| `usage_limit` | The model reported a usage limit, or a back-off was already active. GAIA wrote a back-off. | Wait, or clear the back-off (below). |
+| `no_changes` | The model finished with an empty diff against `origin/main`. | Check that the goal asks for a change and that `context` points at the right files. |
+| `error` | Something failed in GAIA itself (git, `pnpm install`, a push, `gh pr create`, an unreadable `context` file). The detail has the message. | Read the detail in the log, fix the cause, run again. |
+
+Worktrees are removed only after `pr_opened`. For every other outcome the worktree stays so you can inspect it. Its path is in the final log record.
+
+## Logs
+
+All logs are in `~/.zero-dawn/runs/`.
+
+- `YYYY-MM.jsonl`: one JSON record per line. Each run writes a `started` record, then a `final` record (even after an error). The final record has `runId`, `function`, `task`, `lane`, `model`, `controlSha`, `tokens`, `toolCalls`, `turns`, `durationMs`, `retries`, `hookDenials`, `outcome`, `detail`, `pr` and `worktree`.
+- `<runId>.denials.jsonl`: the tool calls the hooks denied in that run. They are copied into `hookDenials` in the final record.
+
+The run id is the start time with `:` and `.` changed to `-`, then `-<task-id>`. GAIA also prints one line, `gaia: <outcome>: <detail> <pr url>`, to the terminal.
+
+Show the last record:
+
+```sh
+tail -n 1 ~/.zero-dawn/runs/$(date -u +%Y-%m).jsonl
+```
+
+## Clear a back-off
+
+On `usage_limit` GAIA writes a time one hour ahead to `~/.zero-dawn/backoff-until`. While that time is in the future, every run stops at once with `usage_limit`. A time in the past, or a file that does not hold a date, does not block.
+
+To wait it out, read the file for the time. To start sooner, delete the file `~/.zero-dawn/backoff-until` yourself.
+
+Do this only after the usage limit has really reset. If it has not, the next run hits the limit and writes the back-off again.
