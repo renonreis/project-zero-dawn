@@ -159,6 +159,20 @@ Every PR of this slice answers each item in its body, under "Edge cases":
 
 Each PR of this slice adds its behaviour-changing and safety-relevant choices here, under its PR number, when it merges. Builders sort their choices into three groups: implementation-only, behaviour-changing and safety-relevant. Only the last two reach this section and the PR's TL;DR.
 
+**#56, review stage.**
+- A usage-limit signal posts no status, so a later run can still review that SHA. A cap, or an invalid review after one retry, posts `failure`.
+- A GAIA error after the PR was read posts `failure`, so an older `success` cannot stand.
+- "Already reviewed" counts only bot-created statuses. Only `--again` re-runs a reviewer, and it rewrites the comment with that reviewer only.
+- The session runs in a scratch tree outside the home folder. The PR head's `.claude/`, `.mcp.json`, `CLAUDE.md` and `CLAUDE.local.md` are removed first, so the head cannot load its own hooks or settings. If the head moves during the review, nothing is posted.
+- A file or commit list that is not whole, a reviewer-set error, or a base other than `main` fails closed, with no session.
+
+**PR 3, SOBECK yellow rule and triggers.**
+- Yellow auto-clear also needs a trusted author on a branch of this repo.
+- A reviewer-set error (a bot commit with an unreadable or doubled `Zd-Model`) makes any PR red.
+- A `status` event goes through the same path as `workflow_run`: the "evaluating" check, the shared-head hold, and the head-moved check. Contexts other than `eval` and `review/*` are ignored.
+- Triggers: moving a package between dependency sections counts as new, and only top-level `exports` and `bin` keys are compared. A removed manifest or public-API file never triggers. A manifest over 1 MB is unreadable, so it raises.
+- **Gap found:** `policy/ownership.json` gives no function `prompts/**`, so a bot commit there is red, and a bot-authored yellow PR cannot exist in this repo yet. PR 5 must close this before F4.4 can ever qualify.
+
 ## PR plan
 
 | # | PR | Lane |
