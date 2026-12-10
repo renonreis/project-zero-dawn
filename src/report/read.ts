@@ -8,7 +8,13 @@ import { CHECK_NAME, LEVELS_PATH } from "../sobeck/config.ts";
 import type { LabelEvent } from "../sobeck/demotion.ts";
 import { laneOfCheckRuns, readDemotions } from "../sobeck/demotion-read.ts";
 import { type GithubClient, GithubError } from "../sobeck/github.ts";
-import { type IncidentRead, incidentsFromDemotion, isAgentPr, type PrFact } from "./facts.ts";
+import {
+  type IncidentRead,
+  incidentsFromDemotion,
+  isAgentPr,
+  laneOf,
+  type PrFact,
+} from "./facts.ts";
 import {
   type CommitFact,
   criterionIds,
@@ -18,6 +24,7 @@ import {
   gateCommits,
   isRevertMessage,
   isSpecPath,
+  namedCauses,
   parseBlame,
   parseDiff,
   promotableLane,
@@ -351,6 +358,24 @@ export async function readSuspects(
           found.push(r.suspect);
         }
       }
+    }
+
+    // Diagnosis: MINERVA named a commit of main as the cause of a failed run. The PR that
+    // brought the commit in is the suspect, when it is a green or yellow agent PR.
+    const byNumber = new Map(candidates.map((p) => [p.number, p]));
+    for (const c of namedCauses(opts.records, opts.now)) {
+      const n = await prOf(c.sha);
+      const pr = n === undefined ? undefined : byNumber.get(n);
+      if (pr === undefined || found.some((f) => f.pr === pr.number && f.kind === "diagnosis")) {
+        continue;
+      }
+      found.push({
+        pr: pr.number,
+        lane: laneOf(pr),
+        kind: "diagnosis",
+        detail: `MINERVA named ${c.sha.slice(0, 7)} as the cause of task ${c.task}'s failure`,
+        at: c.at,
+      });
     }
 
     // What the owners said on each suspected PR.

@@ -114,7 +114,13 @@ export function parseStageOutput(stage: StageName, message: string): Validated<S
 }
 
 export type Route = "fix_task" | "engineer" | "drop";
-export type Finding = { cause: string; evidence: string[]; route: Route; fixGoal?: string };
+export type Finding = {
+  cause: string;
+  evidence: string[];
+  route: Route;
+  fixGoal?: string;
+  causeCommit?: string; // a commit of main that MINERVA names as the cause; code checks it
+};
 
 const ROUTES: readonly string[] = ["fix_task", "engineer", "drop"];
 const MAX_EVIDENCE = 50;
@@ -142,6 +148,12 @@ export function parseFinding(message: string): Validated<Finding> {
   if (v.route === "fix_task" && !filled(v.fixGoal)) {
     errors.push("fixGoal: a non-empty string when route is fix_task");
   }
+  const commit = v.causeCommit;
+  if (commit !== undefined && commit !== null) {
+    if (typeof commit !== "string" || !/^[0-9a-f]{7,40}$/.test(commit)) {
+      errors.push("causeCommit: 7 to 40 lowercase hex characters, or left out");
+    }
+  }
   if (errors.length > 0) return { ok: false, errors: errors.slice(0, 5) };
   return {
     ok: true,
@@ -150,6 +162,7 @@ export function parseFinding(message: string): Validated<Finding> {
       evidence: evidence as string[],
       route: v.route as Route,
       ...(v.route === "fix_task" ? { fixGoal: v.fixGoal as string } : {}),
+      ...(typeof commit === "string" ? { causeCommit: commit } : {}),
     },
   };
 }

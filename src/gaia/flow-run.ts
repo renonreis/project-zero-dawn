@@ -60,6 +60,8 @@ type Visit = {
 const MAX_DIFF_CHARS = 60_000;
 const MAX_ERRORS_CHARS = 4_000; // "Last errors" in the diagnosis prompt
 const MAX_RECORDS_CHARS = 8_000; // "Run records" in the diagnosis prompt
+const MAX_COMMITS_CHARS = 4_000; // "Recent commits on main" in the diagnosis prompt
+const RECENT_COMMITS = 30;
 const MAX_FIX_GOAL = 2_000;
 const MAX_NOTE_BYTES = 8 * 1024;
 const MAX_CAUSE_LOG = 500;
@@ -71,6 +73,7 @@ type Diagnosis = {
   cause: string | null;
   output: string | null;
   reason?: string;
+  causeCommit?: string; // full SHA of a commit on origin/main that MINERVA named and git confirmed
 };
 
 // Control characters out of text that code writes to disk. `keepLayout` keeps newline and
@@ -600,6 +603,59 @@ export async function runFlow(
     return r.status === 0 ? r.stdout : undefined;
   };
 
+  // The last commits of origin/main, as data for MINERVA. Never throws.
+  const recentCommits = (): string => {
+    try {
+      const r = exec(
+        "git",
+        ["log", "--first-parent", `-n${RECENT_COMMITS}`, "--format=%H %s", "origin/main"],
+        { cwd: worktree },
+      );
+      if (r.status !== 0) return "unavailable";
+      const lines = r.stdout
+        .split("\n")
+        .filter((l) => /^[0-9a-f]{40} /.test(l))
+        .map((l) => `${l.slice(0, 41)}${oneLine(l.slice(41), 200)}`);
+      if (lines.length === 0) return "unavailable";
+      const kept: string[] = [];
+      let size = 0;
+      for (const l of lines) {
+        size += l.length + 1;
+        if (size > MAX_COMMITS_CHARS) break;
+        kept.push(l);
+      }
+      return kept.join("\n");
+    } catch {
+      return "unavailable";
+    }
+  };
+
+  // The full SHA of the commit MINERVA named, when it exists and is on origin/main.
+  // Never throws; says why in the log when it drops the claim.
+  const checkedCause = (named: string): string | undefined => {
+    try {
+      const parsed = exec("git", ["rev-parse", "--verify", "--quiet", `${named}^{commit}`], {
+        cwd: worktree,
+      });
+      const full = parsed.stdout.trim();
+      if (parsed.status !== 0 || !/^[0-9a-f]{40}$/.test(full)) {
+        log(`diagnosis: causeCommit ${named} is not a commit here; ignored`);
+        return undefined;
+      }
+      const anc = exec("git", ["merge-base", "--is-ancestor", full, "origin/main"], {
+        cwd: worktree,
+      });
+      if (anc.status !== 0) {
+        log(`diagnosis: causeCommit ${named} is not on origin/main; ignored`);
+        return undefined;
+      }
+      return full;
+    } catch {
+      log(`diagnosis: causeCommit ${named} could not be checked; ignored`);
+      return undefined;
+    }
+  };
+
   const diagnosisPrompt = (): string => {
     const blamed = failedGate ?? failedStage;
     const failing = blamed ? stageDef(blamed) : undefined;
@@ -632,6 +688,9 @@ export async function runFlow(
       "",
       "## Run records",
       records || "(none)",
+      "",
+      "## Recent commits on main",
+      recentCommits(),
     ].join("\n");
   };
 
@@ -774,6 +833,7 @@ export async function runFlow(
   const diagnose = async (detail: string): Promise<Diagnosis> => {
     let finding: Finding | undefined;
     let why: string | undefined;
+    let causeCommit: string | undefined;
     try {
       if (deadline - deps.now().getTime() <= 0 || runUsage.output >= task.caps.outputTokens) {
         why = "the run's budget was spent before the diagnosis";
@@ -787,17 +847,19 @@ export async function runFlow(
           else why = `the finding is invalid: ${parsed.errors.join("; ")}`;
         }
       }
+      if (finding?.causeCommit !== undefined) causeCommit = checkedCause(finding.causeCommit);
+      const cause = causeCommit ? { causeCommit } : {};
       if (finding?.route === "fix_task") {
         const proposed = proposeFixTask(finding);
         if ("path" in proposed) {
           log(`diagnosis: fix task proposed at ${proposed.path}`);
-          return { route: "fix_task", cause: cap(finding.cause), output: proposed.path };
+          return { route: "fix_task", cause: cap(finding.cause), output: proposed.path, ...cause };
         }
         why = proposed.reason;
       }
       if (finding?.route === "drop") {
         log("diagnosis: drop; the worktree is kept");
-        return { route: "drop", cause: cap(finding.cause), output: null };
+        return { route: "drop", cause: cap(finding.cause), output: null, ...cause };
       }
       // `engineer`, or a finding that could not be used: a note for the engineer.
       const output = writeInboxNote(detail, finding, why);
@@ -807,6 +869,7 @@ export async function runFlow(
         cause: finding ? cap(finding.cause) : null,
         output,
         ...(why ? { reason: why } : {}),
+        ...cause,
       };
     } catch (error) {
       return {
