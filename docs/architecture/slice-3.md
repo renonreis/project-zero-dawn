@@ -199,7 +199,7 @@ The default caps live in `~/.zero-dawn/config.json`, which the engineer owns and
 
 ## Engineer decisions (2026-12-10)
 
-Strong escape signals were chosen on 2026-12-10: reverts and "`main` broke right after a bot PR merged". Suspect signals (the candidates in decision 2) follow later.
+Strong escape signals were chosen on 2026-12-10: reverts and "`main` broke right after a bot PR merged". Suspect signals came next: rework by blame, a changed acceptance criterion, and an eval regression bisected to one agent PR. A suspect blocks promotion of its green or yellow lane but never demotes, until a code owner labels the suspected PR `not-escape` (dismiss) or `escaped-bug` (confirm, and then the PR is the escape of itself). Red and lane-less PRs get no suspects, because they have no level. MINERVA findings that name a cause commit follow in a later PR, because they change a prompt and the finding schema, which need an eval run. See `docs/runbook/report.md`.
 
 1. **A6 window.** Each of the 20 PRs must have been merged at least 14 days ago, with no revert or escape linked to it.
 2. **Escapes.** For now, only a code owner's `escaped-bug` label with `Escape-of: #<n>` counts. A code owner's `reverted` label is the fallback for undetected reverts. **To revisit:** the engineer expects better signals that do not depend on manual labelling, so this comes back before promotions start mattering. Candidates:
