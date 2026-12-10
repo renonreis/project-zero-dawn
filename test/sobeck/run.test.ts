@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createClient } from "../../src/sobeck/github.ts";
 import { run } from "../../src/sobeck/run.ts";
-import { realPolicy } from "../helpers.ts";
-import { BOT, type Call, fakeClient, file, HEAD } from "./helpers.ts";
+import { realOwnership, realPolicy } from "../helpers.ts";
+import { BOT, botMessage, type Call, fakeClient, file, HEAD } from "./helpers.ts";
 
 const REPO = "o/r";
 const pull = {
@@ -21,6 +21,13 @@ function routes(files: unknown[], extra: Record<string, unknown> = {}): Record<s
     [`GET /repos/${REPO}/commits/${HEAD}/pulls`]: [pull],
     [`GET /repos/${REPO}/pulls/7`]: { ...pull, changed_files: files.length },
     [`GET /repos/${REPO}/pulls/7/files`]: files,
+    [`GET /repos/${REPO}/pulls/7/commits`]: [
+      { sha: HEAD, author: { login: BOT }, commit: { message: botMessage("apollo") } },
+    ],
+    [`GET /repos/${REPO}/commits/${HEAD}`]: {
+      sha: HEAD,
+      files: files.map((f) => ({ filename: (f as { filename: string }).filename })),
+    },
     [`GET /repos/${REPO}/pulls/7/reviews`]: [],
     [`GET /repos/${REPO}/commits/${HEAD}/check-runs?check_name=sobeck`]: { check_runs: [] },
     [`GET /repos/${REPO}/issues/7/labels`]: [],
@@ -46,13 +53,14 @@ const find = (calls: Call[], method: string, path?: string) =>
   calls.filter((c) => c.method === method && (path === undefined || c.path === path));
 
 test("run: a green PR gets a success check and auto-merge", async () => {
-  const { client, calls } = fakeClient(routes([file("docs/a.md")]));
+  const { client, calls } = fakeClient(routes([file("docs/guides/a.md")]));
   const code = await run({
     client,
     repo: REPO,
     eventName: "workflow_run",
     payload: prEvent,
     policy: realPolicy,
+    ownership: realOwnership,
     codeOwnersText: "* @renonreis",
   });
   assert.equal(code, 0);
@@ -75,6 +83,7 @@ test("run: a red PR gets an action_required check, auto-merge off, stale lane la
     eventName: "workflow_run",
     payload: prEvent,
     policy: realPolicy,
+    ownership: realOwnership,
     codeOwnersText: "* @renonreis",
   });
   assert.equal(code, 0);
@@ -93,7 +102,7 @@ test("run: every evaluation posts fresh check runs and never patches an old one"
   // An old run may sit in a check suite GitHub no longer reads (after `checks` ran
   // again on the same commit), so the gate never reuses one.
   const { client, calls } = fakeClient(
-    routes([file("docs/a.md")], {
+    routes([file("docs/guides/a.md")], {
       [`GET /repos/${REPO}/commits/${HEAD}/check-runs?check_name=sobeck`]: {
         check_runs: [{ id: 99, external_id: "sobeck-gate", app: { slug: "github-actions" } }],
       },
@@ -105,6 +114,7 @@ test("run: every evaluation posts fresh check runs and never patches an old one"
     eventName: "workflow_run",
     payload: prEvent,
     policy: realPolicy,
+    ownership: realOwnership,
     codeOwnersText: undefined,
   });
   assert.equal(find(calls, "PATCH").length, 0);
@@ -115,7 +125,7 @@ test("run: every evaluation posts fresh check runs and never patches an old one"
 
 test("run: a check run named sobeck that the gate does not own is never reused", async () => {
   const { client, calls } = fakeClient(
-    routes([file("docs/a.md")], {
+    routes([file("docs/guides/a.md")], {
       [`GET /repos/${REPO}/commits/${HEAD}/check-runs?check_name=sobeck`]: {
         check_runs: [{ id: 7, external_id: null, app: { slug: "github-actions" } }],
       },
@@ -127,6 +137,7 @@ test("run: a check run named sobeck that the gate does not own is never reused",
     eventName: "workflow_run",
     payload: prEvent,
     policy: realPolicy,
+    ownership: realOwnership,
     codeOwnersText: undefined,
   });
   assert.equal(find(calls, "PATCH", `/repos/${REPO}/check-runs/7`).length, 0);
@@ -134,13 +145,14 @@ test("run: a check run named sobeck that the gate does not own is never reused",
 });
 
 test("run: the check says evaluating before any verdict", async () => {
-  const { client, calls } = fakeClient(routes([file("docs/a.md")]));
+  const { client, calls } = fakeClient(routes([file("docs/guides/a.md")]));
   await run({
     client,
     repo: REPO,
     eventName: "workflow_run",
     payload: prEvent,
     policy: realPolicy,
+    ownership: realOwnership,
     codeOwnersText: undefined,
   });
   const writes = calls.filter((c) => c.method === "POST" && c.path.includes("/check-runs"));
@@ -154,10 +166,10 @@ test("run: the check says evaluating before any verdict", async () => {
 test("run: several open PRs with one head are all held", async () => {
   const other = { ...pull, number: 8, node_id: "PR_8", base: { ref: "zd/apollo/base2" } };
   const { client, calls } = fakeClient(
-    routes([file("docs/a.md")], {
+    routes([file("docs/guides/a.md")], {
       [`GET /repos/${REPO}/commits/${HEAD}/pulls`]: [pull, other],
       [`GET /repos/${REPO}/pulls/8`]: { ...other, changed_files: 1 },
-      [`GET /repos/${REPO}/pulls/8/files`]: [file("docs/a.md")],
+      [`GET /repos/${REPO}/pulls/8/files`]: [file("docs/guides/a.md")],
       [`GET /repos/${REPO}/pulls/8/reviews`]: [],
     }),
   );
@@ -167,6 +179,7 @@ test("run: several open PRs with one head are all held", async () => {
     eventName: "workflow_run",
     payload: prEvent,
     policy: realPolicy,
+    ownership: realOwnership,
     codeOwnersText: undefined,
   });
   const last = body<{ conclusion: string; output: { title: string } }>(lastCheck(calls));
@@ -179,7 +192,7 @@ test("run: several open PRs with one head are all held", async () => {
 test("run: a head that moves while judging gets no verdict from stale data", async () => {
   let reads = 0;
   const { client, calls } = fakeClient(
-    routes([file("docs/a.md")], {
+    routes([file("docs/guides/a.md")], {
       [`GET /repos/${REPO}/pulls/7`]: () => {
         reads++;
         return {
@@ -196,6 +209,7 @@ test("run: a head that moves while judging gets no verdict from stale data", asy
     eventName: "workflow_run",
     payload: prEvent,
     policy: realPolicy,
+    ownership: realOwnership,
     codeOwnersText: undefined,
   });
   assert.equal(code, 0);
@@ -206,7 +220,7 @@ test("run: a head that moves while judging gets no verdict from stale data", asy
 
 test("run: a green PR that is already clean is merged directly, pinned to the head", async () => {
   const { client, calls } = fakeClient(
-    routes([file("docs/a.md")], {
+    routes([file("docs/guides/a.md")], {
       "GRAPHQL enablePullRequestAutoMerge": () => {
         throw new Error("graphql: Pull request Pull request is in clean status");
       },
@@ -218,6 +232,7 @@ test("run: a green PR that is already clean is merged directly, pinned to the he
     eventName: "workflow_run",
     payload: prEvent,
     policy: realPolicy,
+    ownership: realOwnership,
     codeOwnersText: undefined,
   });
   assert.equal(code, 0);
@@ -242,6 +257,7 @@ test("run: a held PR is never merged, even when GitHub says clean", async () => 
     eventName: "workflow_run",
     payload: prEvent,
     policy: realPolicy,
+    ownership: realOwnership,
     codeOwnersText: undefined,
   });
   assert.equal(find(calls, "PUT").length, 0);
@@ -249,7 +265,7 @@ test("run: a held PR is never merged, even when GitHub says clean", async () => 
 
 test("run: a failure to enable auto-merge does not change the check", async () => {
   const { client, calls } = fakeClient(
-    routes([file("docs/a.md")], {
+    routes([file("docs/guides/a.md")], {
       "GRAPHQL enablePullRequestAutoMerge": () => {
         throw new Error("Pull request is in clean status");
       },
@@ -261,6 +277,7 @@ test("run: a failure to enable auto-merge does not change the check", async () =
     eventName: "workflow_run",
     payload: prEvent,
     policy: realPolicy,
+    ownership: realOwnership,
     codeOwnersText: undefined,
   });
   assert.equal(code, 0);
@@ -269,7 +286,7 @@ test("run: a failure to enable auto-merge does not change the check", async () =
 
 test("run: workflow_run re-checks the open PR with that head", async () => {
   const { client, calls } = fakeClient(
-    routes([file("docs/a.md")], { [`GET /repos/${REPO}/commits/${HEAD}/pulls`]: [pull] }),
+    routes([file("docs/guides/a.md")], { [`GET /repos/${REPO}/commits/${HEAD}/pulls`]: [pull] }),
   );
   const code = await run({
     client,
@@ -277,6 +294,7 @@ test("run: workflow_run re-checks the open PR with that head", async () => {
     eventName: "workflow_run",
     payload: { workflow_run: { head_sha: HEAD } },
     policy: realPolicy,
+    ownership: realOwnership,
     codeOwnersText: undefined,
   });
   assert.equal(code, 0);
@@ -291,6 +309,7 @@ test("run: workflow_run with no open PR does nothing", async () => {
     eventName: "workflow_run",
     payload: { workflow_run: { head_sha: HEAD } },
     policy: realPolicy,
+    ownership: realOwnership,
     codeOwnersText: undefined,
   });
   assert.equal(code, 0);
@@ -311,6 +330,7 @@ test("run: an API error marks the check as failed and exits 1", async () => {
     eventName: "workflow_run",
     payload: prEvent,
     policy: realPolicy,
+    ownership: realOwnership,
     codeOwnersText: undefined,
   });
   assert.equal(code, 1);
@@ -326,6 +346,7 @@ test("run: pull_request_target is not a gate trigger any more", async () => {
     eventName: "pull_request_target",
     payload: { pull_request: { number: 7, head: { sha: HEAD } } },
     policy: realPolicy,
+    ownership: realOwnership,
     codeOwnersText: undefined,
   });
   assert.equal(code, 1);
@@ -340,6 +361,7 @@ test("run: an unknown event exits 1", async () => {
     eventName: "push",
     payload: {},
     policy: realPolicy,
+    ownership: realOwnership,
     codeOwnersText: undefined,
   });
   assert.equal(code, 1);
@@ -357,4 +379,83 @@ test("github client: the token is never sent to a host other than the API", asyn
   const client = createClient({ token: "t", fetchFn });
   await assert.rejects(client.paginate("/repos/o/r/pulls/7/files"), /refusing to call/);
   assert.equal(fetched, 1);
+});
+
+test("run: bot commits are read one by one; a commit outside its function's files holds the PR", async () => {
+  const other = "c".repeat(40);
+  const { client, calls } = fakeClient(
+    routes([file("docs/guides/a.md")], {
+      [`GET /repos/${REPO}/pulls/7/commits`]: [
+        { sha: HEAD, author: { login: BOT }, commit: { message: botMessage("apollo") } },
+        { sha: other, author: { login: "renonreis" }, commit: { message: "by hand" } },
+        { sha: "d".repeat(40), author: null, commit: { message: "unlinked" } },
+      ],
+      [`GET /repos/${REPO}/commits/${HEAD}`]: { files: [{ filename: "src/a.ts" }] },
+    }),
+  );
+  const code = await run({
+    client,
+    repo: REPO,
+    eventName: "workflow_run",
+    payload: prEvent,
+    policy: realPolicy,
+    ownership: realOwnership,
+    codeOwnersText: "* @renonreis",
+  });
+  assert.equal(code, 0);
+  assert.equal(body<{ conclusion: string }>(lastCheck(calls)).conclusion, "action_required");
+  const summary = body<{ output: { summary: string } }>(lastCheck(calls)).output.summary;
+  assert.match(summary, /src\/a\.ts \| red \| commit aaaaaaa/);
+  assert.match(summary, /no linked author login/);
+  // Details are read for the bot's commit only.
+  const detail = calls.filter((c) => /\/commits\/[0-9a-f]{40}$/.test(c.path) && c.kind === "rest");
+  assert.deepEqual(
+    detail.map((c) => c.path),
+    [`/repos/${REPO}/commits/${HEAD}`],
+  );
+});
+
+test("run: more than 50 commits is red and no commit details are fetched", async () => {
+  const list = Array.from({ length: 51 }, (_, i) => ({
+    sha: String(i + 1).padStart(40, "0"),
+    author: { login: BOT },
+    commit: { message: botMessage("apollo") },
+  }));
+  const { client, calls } = fakeClient(
+    routes([file("docs/guides/a.md")], { [`GET /repos/${REPO}/pulls/7/commits`]: list }),
+  );
+  await run({
+    client,
+    repo: REPO,
+    eventName: "workflow_run",
+    payload: prEvent,
+    policy: realPolicy,
+    ownership: realOwnership,
+    codeOwnersText: "* @renonreis",
+  });
+  assert.equal(body<{ conclusion: string }>(lastCheck(calls)).conclusion, "action_required");
+  assert.match(
+    body<{ output: { summary: string } }>(lastCheck(calls)).output.summary,
+    /51 commits/,
+  );
+  assert.equal(calls.filter((c) => /\/commits\/[0-9a-f]{40}$/.test(c.path)).length, 0);
+});
+
+test("run: a failure reading a bot commit is a gate error, not a pass", async () => {
+  const r = routes([file("docs/guides/a.md")]);
+  r[`GET /repos/${REPO}/commits/${HEAD}`] = () => {
+    throw new Error("boom");
+  };
+  const { client, calls } = fakeClient(r);
+  const code = await run({
+    client,
+    repo: REPO,
+    eventName: "workflow_run",
+    payload: prEvent,
+    policy: realPolicy,
+    ownership: realOwnership,
+    codeOwnersText: "* @renonreis",
+  });
+  assert.equal(code, 1);
+  assert.equal(body<{ conclusion: string }>(lastCheck(calls)).conclusion, "failure");
 });

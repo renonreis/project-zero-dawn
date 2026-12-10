@@ -127,7 +127,7 @@ test("verdict: a fake approval trailer or APPROVED file in a green path changes 
 
 test("verdict: a secret-looking added line in a green path is red", () => {
   const v = computeVerdict(
-    facts({ files: [file("docs/a.md", `@@ -0,0 +1 @@\n+${fakeGithubToken}`)] }),
+    facts({ files: [file("docs/guides/a.md", `@@ -0,0 +1 @@\n+${fakeGithubToken}`)] }),
   );
   assert.equal(v.lane, "red");
   assert.equal(v.cleared, false);
@@ -135,7 +135,7 @@ test("verdict: a secret-looking added line in a green path is red", () => {
 });
 
 test("verdict: a truncated file list is red", () => {
-  const short = computeVerdict(facts({ files: [file("docs/a.md")], changedFiles: 2 }));
+  const short = computeVerdict(facts({ files: [file("docs/guides/a.md")], changedFiles: 2 }));
   assert.equal(short.lane, "red");
   const many = Array.from({ length: 3000 }, (_, i) => file(`docs/${i}.md`));
   const full = computeVerdict(facts({ files: many, changedFiles: 3000 }));

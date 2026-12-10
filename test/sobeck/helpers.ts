@@ -1,7 +1,8 @@
+import type { CommitFacts } from "../../src/sobeck/commits.ts";
 import type { GhFile } from "../../src/sobeck/files.ts";
 import type { GithubClient } from "../../src/sobeck/github.ts";
 import type { GhReview, PrFacts } from "../../src/sobeck/verdict.ts";
-import { realPolicy } from "../helpers.ts";
+import { realOwnership, realPolicy } from "../helpers.ts";
 
 export const HEAD = "a".repeat(40);
 export const OLD = "b".repeat(40);
@@ -16,12 +17,43 @@ export function file(
   return { filename, status, patch };
 }
 
+export const trailers = (fn: string) =>
+  `Zd-Function: ${fn}\nZd-Run: r-1\nZd-Spec: docs/specs/x.md\nZd-Lane: green\nZd-Model: claude-sonnet-5-5`;
+
+export const botMessage = (fn: string) => `${fn}(x): stage\n\n${trailers(fn)}\n`;
+
+// A commit by the bot with the given function trailer and touched files.
+export function botCommit(fn: string, filenames: string[], sha = HEAD): CommitFacts {
+  return {
+    sha,
+    login: BOT,
+    message: botMessage(fn),
+    files: filenames.map((filename) => ({ filename })),
+  };
+}
+
 export function review(login: string, state: string, commitId = HEAD): GhReview {
   return { state, commit_id: commitId, user: { login } };
 }
 
 export function facts(overrides: Partial<PrFacts> = {}): PrFacts {
-  const files = overrides.files ?? [file("docs/a.md")];
+  const files = overrides.files ?? [file("docs/guides/a.md")];
+  const author = overrides.author ?? OWNER;
+  // By default one commit by the PR author: the bot's commit follows the branch's function
+  // and touches exactly the PR's files.
+  const fn = /^zd\/([a-z]+)\//.exec(overrides.headBranch ?? "zd/apollo/docs-a")?.[1] ?? "apollo";
+  const commits: CommitFacts[] =
+    author === BOT
+      ? [
+          botCommit(
+            fn,
+            files.flatMap((f) => [
+              f.filename,
+              ...(f.previous_filename ? [f.previous_filename] : []),
+            ]),
+          ),
+        ]
+      : [{ sha: HEAD, login: author, message: "x" }];
   return {
     number: 7,
     headSha: HEAD,
@@ -30,6 +62,8 @@ export function facts(overrides: Partial<PrFacts> = {}): PrFacts {
     files,
     changedFiles: files.length,
     reviews: [],
+    commits,
+    ownership: realOwnership,
     codeOwners: [OWNER],
     botLogin: BOT,
     policy: realPolicy,

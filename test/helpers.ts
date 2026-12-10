@@ -1,6 +1,10 @@
+import { loadOwnershipFile } from "../src/policy/ownership.ts";
 import { loadPolicyFile } from "../src/policy/policy.ts";
 
 export const realPolicy = loadPolicyFile(new URL("../policy/risk.json", import.meta.url));
+export const realOwnership = loadOwnershipFile(
+  new URL("../policy/ownership.json", import.meta.url),
+);
 
 // Secret-looking strings are built at runtime so this repo's own key scan
 // does not flag the test files.
