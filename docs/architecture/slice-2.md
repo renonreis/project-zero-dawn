@@ -117,13 +117,17 @@ A shared parser (`src/policy/spec.ts`, red) reads criteria with the literal `AC-
 
 **When a PR is checked.** The PR's bot commits carry a `Zd-Spec` that matches `^docs/specs/[a-z0-9-]+\.md$`. GAIA takes it from the task, never from the model. These cases are red:
 - bot commits disagree on `Zd-Spec`;
-- the PR comes from a flow but has no `Zd-Spec`;
 - a `Zd-Spec` exists but the spec file is missing at the head;
 - the spec has no criteria;
 - a criterion id that exists on the base branch was **removed or renumbered** (ids are stable);
 - any criterion has no covering test.
 
 The red verdict lists the missing ids.
+
+**As built (2026-12-10).**
+- A PR whose bot commits carry no spec-shaped `Zd-Spec` is not checked. GAIA always sets `Zd-Spec` from the task for flow stages, never from the model.
+- A base criterion whose text changed counts as removed, so even a reworded criterion waits for the engineer.
+- A failure to read the spec or the tests is red.
 
 **How SOBECK reads files.** It reads the spec at the head and at the base, and the test files at the head, through the tree and blob APIs. They are data only and are never executed. More than 300 test files is red.
 
