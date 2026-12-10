@@ -46,3 +46,10 @@ export const MAX_TEST_FILES = 300;
 
 // A spec or test file larger than this is not read (the contents API stops at 1 MB).
 export const MAX_THREAD_FILE_BYTES = 1_000_000;
+
+// The workflow whose push runs say whether `main` is healthy, the most commits of the base
+// branch that one demotion read will walk for main-break incidents, and the most pages of
+// workflow runs (100 each; the API serves at most 1000 results for a search).
+export const MAIN_WORKFLOW = "checks.yml";
+export const MAX_MAIN_COMMITS = 1000;
+export const MAX_RUN_PAGES = 10;
