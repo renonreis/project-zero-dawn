@@ -9,6 +9,9 @@ import { guard, readInput, rootOf } from "./io.ts";
 guard("Stop", () => {
   const input = readInput();
   if (!isGaiaMode(process.env)) return 0;
+  // In a flow stage, GAIA's own check and test stages are the gate. Holding a scope or
+  // architect session on a failure it did not cause only burns turns.
+  if (process.env.ZD_STAGE) return 0;
   const cwd = rootOf(process.env, input);
   for (const script of ["check", "test"]) {
     const run = spawnSync("pnpm", ["-s", script], { cwd, encoding: "utf8" });

@@ -33,7 +33,7 @@ import {
 } from "./run.ts";
 import { scrubbedEnv, seatbeltProfile } from "./sandbox.ts";
 import { type Finding, type Plan, parseFinding, parseStageOutput } from "./schemas.ts";
-import { emptyStats, foldEvent, isUsageLimit, type Usage } from "./stream.ts";
+import { emptyStats, finalText, foldEvent, isUsageLimit, type Usage } from "./stream.ts";
 import { DEFAULT_FLOW_RETRIES, type Task } from "./task.ts";
 
 // A terminal outcome, thrown from anywhere in the loop and caught once.
@@ -311,7 +311,7 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
       );
     }
     if (st.result?.isError) return { text: "", error: "the session ended with an error" };
-    return { text: st.result?.text ?? "" };
+    return { text: finalText(st) };
   };
   const interrupted = (visit: Visit, kind: Outcome, why: string): Stop => {
     visit.outcome = "interrupted";
@@ -667,7 +667,7 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
     } else if (session && (st.result?.isError || st.result === undefined)) {
       reason = "the diagnosis session ended with an error";
     }
-    text = st.result?.text ?? "";
+    text = finalText(st);
     // The session may read, never write. Compare with the status from before it started.
     const after = changedFiles();
     if (before === undefined || after === undefined) {

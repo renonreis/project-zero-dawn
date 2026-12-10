@@ -7,6 +7,11 @@ export type StreamStats = {
   usage: Usage;
   usageSource: "result" | "estimate";
   result?: { isError: boolean; subtype?: string; text?: string };
+  // Ids of the assistant messages seen. stream-json can send one event per content
+  // block of the same message, so a turn is a distinct message id, not an event.
+  messageIds: string[];
+  // The last few assistant text blocks, newest last.
+  texts: string[];
 };
 
 export const emptyStats = (): StreamStats => ({
@@ -14,6 +19,8 @@ export const emptyStats = (): StreamStats => ({
   toolCalls: 0,
   usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
   usageSource: "estimate",
+  messageIds: [],
+  texts: [],
 });
 
 function usageOf(raw: unknown): Usage {
@@ -39,9 +46,21 @@ export function foldEvent(stats: StreamStats, line: string): StreamStats {
     const message = (event.message ?? {}) as Record<string, unknown>;
     const content = Array.isArray(message.content) ? message.content : [];
     const tools = content.filter((c) => (c as Record<string, unknown>)?.type === "tool_use").length;
+    const texts = content
+      .map((c) => c as Record<string, unknown>)
+      .filter((c) => c?.type === "text" && typeof c.text === "string")
+      .map((c) => c.text as string);
+    const id = typeof message.id === "string" ? message.id : undefined;
+    const seen = id !== undefined && stats.messageIds.includes(id);
     const u = usageOf(message.usage);
-    const next = { ...stats, turns: stats.turns + 1, toolCalls: stats.toolCalls + tools };
-    if (stats.usageSource === "estimate") {
+    const next: StreamStats = {
+      ...stats,
+      turns: seen ? stats.turns : stats.turns + 1,
+      toolCalls: stats.toolCalls + tools,
+      messageIds: id === undefined || seen ? stats.messageIds : [...stats.messageIds, id],
+      texts: [...stats.texts, ...texts].slice(-5),
+    };
+    if (stats.usageSource === "estimate" && !seen) {
       next.usage = {
         input: stats.usage.input + u.input,
         output: stats.usage.output + u.output,
@@ -71,4 +90,17 @@ const USAGE_LIMIT = /usage limit|rate limit|limit reached|hit your .{0,20}limit|
 export function isUsageLimit(stats: StreamStats, stderr: string): boolean {
   const text = `${stats.result?.isError ? (stats.result.text ?? "") : ""}\n${stderr}`;
   return USAGE_LIMIT.test(text);
+}
+
+// The text that should hold a stage's JSON answer: the result text when it has an
+// object, else the newest assistant text that has one. A Stop-hook nudge can make the
+// result text something like "No response requested." after the real answer.
+export function finalText(stats: StreamStats): string {
+  const result = stats.result?.text ?? "";
+  if (result.includes("{")) return result;
+  for (let i = stats.texts.length - 1; i >= 0; i--) {
+    const t = stats.texts[i] ?? "";
+    if (t.includes("{")) return t;
+  }
+  return result;
 }
