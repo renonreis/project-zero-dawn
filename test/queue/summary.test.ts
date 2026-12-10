@@ -77,3 +77,25 @@ test("summary: empty sections and unreadable GitHub reads are said plainly", () 
   assert.match(text, /Nothing is queued\./);
   assert.equal(summaryFile("2026-12-11"), "morning-2026-12-11.md");
 });
+
+test("summary: PRs SOBECK cleared are listed as merging by themselves, not as waiting", () => {
+  const text = renderSummary({
+    repo: REPO,
+    night: { ...night, runs: [], outputTokens: 0, stopReason: "no_ready_task" },
+    mergedByActions: [],
+    openBotPrs: [pr(20, "green one"), pr(21, "red one"), pr(22, "no verdict")],
+    verdicts: new Map([
+      [20, "green: cleared"],
+      [21, "red: held"],
+    ]),
+    states: [],
+    rebases: [],
+    inbox: [],
+  });
+  const waiting = text.split("## Open bot PRs waiting on the engineer")[1]?.split("## ")[0] ?? "";
+  const merging = text.split("## Cleared by SOBECK, merging by itself")[1]?.split("## ")[0] ?? "";
+  assert.match(waiting, /#21/);
+  assert.match(waiting, /#22/, "no verdict means it waits");
+  assert.doesNotMatch(waiting, /#20/);
+  assert.match(merging, /#20/);
+});
