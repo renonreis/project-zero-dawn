@@ -24,6 +24,10 @@ export type Task = {
   context: string[];
   caps: Caps;
   flow?: "feature";
+  queue?: true; // F2.6: the task waits in the queue; `queueEntry` says since when
+  dependsOn?: string[]; // task ids whose latest PR must be merged first
+  dependsOnPr?: number[]; // PRs the engineer opened that must be merged first
+  queueEntry?: string; // ISO timestamp; a newer one re-queues the task
 };
 
 export const DEFAULT_CAPS: Caps = { turns: 40, wallMinutes: 20, outputTokens: 200_000, retries: 2 };
@@ -93,6 +97,7 @@ export function validateTask(data: unknown): TaskResult {
     else if (d.function !== "hephaestus")
       errors.push('flow: a "feature" task needs function "hephaestus"');
   }
+  queueFields(d, errors);
   // A task with a status is a proposal (F2.5). It must not run until the engineer removes it.
   if ("status" in d)
     errors.push("status: a proposed task does not run; remove the field to run it");
@@ -101,6 +106,45 @@ export function validateTask(data: unknown): TaskResult {
     ok: true,
     task: { ...(d as unknown as Task), context: context as string[], caps: caps as Caps },
   };
+}
+
+const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+const TASK_ID = /^[a-z0-9][a-z0-9-]{0,60}$/;
+
+// The queue fields (F2.6). They only make sense together with `queue: true`.
+function queueFields(d: Record<string, unknown>, errors: string[]): void {
+  const queued = d.queue === true;
+  if (d.queue !== undefined && d.queue !== true) errors.push("queue: only true is known");
+  for (const key of ["dependsOn", "dependsOnPr", "queueEntry"] as const) {
+    if (d[key] !== undefined && !queued) errors.push(`${key}: needs "queue": true`);
+  }
+  if (!queued) return;
+  const entry = d.queueEntry;
+  if (typeof entry !== "string" || !ISO_TIMESTAMP.test(entry) || Number.isNaN(Date.parse(entry))) {
+    errors.push(
+      "queueEntry: required for a queued task, an ISO timestamp such as 2026-12-10T22:00:00Z",
+    );
+  }
+  if (d.dependsOn !== undefined) {
+    const list = d.dependsOn;
+    if (
+      !Array.isArray(list) ||
+      !list.every((id) => typeof id === "string" && TASK_ID.test(id) && id !== d.id) ||
+      new Set(list).size !== list.length
+    ) {
+      errors.push("dependsOn: a list of other task ids, with no repeats");
+    }
+  }
+  if (d.dependsOnPr !== undefined) {
+    const list = d.dependsOnPr;
+    if (
+      !Array.isArray(list) ||
+      !list.every((n) => typeof n === "number" && Number.isInteger(n) && n > 0) ||
+      new Set(list).size !== list.length
+    ) {
+      errors.push("dependsOnPr: a list of PR numbers (positive integers), with no repeats");
+    }
+  }
 }
 
 // The prompt has the three sections D10 asks for, then the declared context files.
