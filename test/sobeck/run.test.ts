@@ -89,7 +89,9 @@ test("run: a red PR gets an action_required check, auto-merge off, stale lane la
   assert.deepEqual(body<{ labels: string[] }>(labels).labels, ["lane:red", "zd:apollo"]);
 });
 
-test("run: an existing sobeck check run is updated, not duplicated", async () => {
+test("run: every evaluation posts fresh check runs and never patches an old one", async () => {
+  // An old run may sit in a check suite GitHub no longer reads (after `checks` ran
+  // again on the same commit), so the gate never reuses one.
   const { client, calls } = fakeClient(
     routes([file("docs/a.md")], {
       [`GET /repos/${REPO}/commits/${HEAD}/check-runs?check_name=sobeck`]: {
@@ -105,12 +107,10 @@ test("run: an existing sobeck check run is updated, not duplicated", async () =>
     policy: realPolicy,
     codeOwnersText: undefined,
   });
-  assert.equal(
-    find(calls, "PATCH", `/repos/${REPO}/check-runs/99`).length,
-    2,
-    "evaluating, then the verdict",
-  );
-  assert.equal(find(calls, "POST", `/repos/${REPO}/check-runs`).length, 0);
+  assert.equal(find(calls, "PATCH").length, 0);
+  const posts = find(calls, "POST", `/repos/${REPO}/check-runs`);
+  assert.equal(posts.length, 2, "evaluating, then the verdict");
+  assert.equal(body<{ conclusion: string }>(posts[1]).conclusion, "success");
 });
 
 test("run: a check run named sobeck that the gate does not own is never reused", async () => {
