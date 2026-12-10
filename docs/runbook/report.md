@@ -51,10 +51,11 @@ A suspect is a doubt about a merged agent PR in the green or yellow lane. It nev
 
 If both labels stand, `escaped-bug` wins. Create the `not-escape` label the first time you need it.
 
-The three signals are:
+The four signals are:
 
 - **rework:** within 14 days after the PR merged, a commit of another PR (or of no PR) changed or deleted lines the PR wrote, by `git blame`. Markdown files and reverts are ignored;
 - **criterion:** within the same 14 days, a commit removed or reworded an `AC-<id>-<n>` line of a spec that the PR's `Zd-Spec` trailer names;
 - **eval:** a suite run on `main` (`eval run` without `--pr`) regressed, and exactly one agent PR touched the `evalGate` paths between the baseline commit and that run. Zero or several PRs leave a note instead. Suite records older than 30 days are not bisected again.
+- **diagnosis:** in the last 30 days, MINERVA's finding on a failed run named a commit on `main` as the cause (`causeCommit`). Code keeps the claim only when git resolves it to a commit that is on `origin/main`, and the PR that brought that commit in is the suspect.
 
 `metrics` and the morning summary list the open suspects. The reader uses local git, so run it from a clone: it runs `git fetch origin main` first. Any read error blocks both lanes, and nothing is proposed.
