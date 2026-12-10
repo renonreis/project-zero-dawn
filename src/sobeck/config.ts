@@ -19,10 +19,18 @@ export const FUNCTIONS = [
 
 export const BRANCH_PATTERN = new RegExp(`^zd/(${FUNCTIONS.join("|")})/[a-z0-9][a-z0-9-]*$`);
 
-// Autonomy level of the yellow lane in this repo. In slice 1 it is N2, so a yellow
-// PR waits for a code-owner approval. Only a level above N2 would clear it alone.
-export const YELLOW_LEVEL = 2;
-export const YELLOW_AUTO_LEVEL = 3;
+// Yellow clears alone only when its effective level is at least 3 and this is on.
+// Slice 3 never turns it on (slice 4's review gate comes first), so yellow always
+// waits for a code-owner approval, whatever the levels file says.
+export const YELLOW_AUTO_ENABLED: boolean = false;
+
+// The levels file, and the most pages of repo events (100 each) that one demotion read
+// may take to reach the window start. More means the feed is too long to trust.
+export const LEVELS_PATH = "policy/levels.json";
+export const MAX_EVENT_PAGES = 10;
+
+// Marks the check runs the gate writes. Read back to learn the lane SOBECK gave a PR.
+export const GATE_EXTERNAL_ID = "sobeck-gate";
 
 // The files API returns at most 3000 files. A list that long may be cut short.
 export const MAX_FILES = 3000;
