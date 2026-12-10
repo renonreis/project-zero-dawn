@@ -13,6 +13,7 @@ export type SummaryInput = {
   night: NightResult;
   mergedByActions: OpenPr[] | string; // a string is the read error
   openBotPrs: OpenPr[] | string;
+  verdicts?: Map<number, string>; // SOBECK's verdict title per open bot PR
   states: QueueState[] | string;
   rebases: RebaseResult[];
   inbox: InboxNote[];
@@ -73,18 +74,36 @@ export function renderSummary(input: SummaryInput): string {
   else if (input.mergedByActions.length === 0) out.push("None.");
   else out.push(...input.mergedByActions.map((p) => prLine(repo, p)));
 
-  out.push("", "## Open bot PRs waiting on the engineer");
   const needsRebase = new Set(
     input.rebases.filter((r) => r.result === "needs-engineer-rebase").map((r) => r.pr),
   );
+  // A PR SOBECK already cleared merges by itself; everything else, including a PR with
+  // no readable verdict, waits on the engineer.
+  const cleared = (p: OpenPr) =>
+    !needsRebase.has(p.number) && /: cleared$/.test(input.verdicts?.get(p.number) ?? "");
+  const verdictOf = (p: OpenPr) => {
+    const v = input.verdicts?.get(p.number);
+    return v ? ` (${v})` : "";
+  };
+  out.push("", "## Open bot PRs waiting on the engineer");
   if (typeof input.openBotPrs === "string") out.push(`Could not read: ${input.openBotPrs}`);
-  else if (input.openBotPrs.length === 0) out.push("None.");
-  else
-    out.push(
-      ...input.openBotPrs.map((p) =>
-        prLine(repo, p, needsRebase.has(p.number) ? " (needs-engineer-rebase)" : ""),
-      ),
-    );
+  else {
+    const waiting = input.openBotPrs.filter((p) => !cleared(p));
+    if (waiting.length === 0) out.push("None.");
+    else
+      out.push(
+        ...waiting.map((p) =>
+          prLine(repo, p, needsRebase.has(p.number) ? " (needs-engineer-rebase)" : verdictOf(p)),
+        ),
+      );
+    const merging = input.openBotPrs.filter(cleared);
+    if (merging.length > 0)
+      out.push(
+        "",
+        "## Cleared by SOBECK, merging by itself",
+        ...merging.map((p) => prLine(repo, p, verdictOf(p))),
+      );
+  }
 
   out.push("", "## Queue");
   if (typeof input.states === "string") out.push(`Could not read: ${input.states}`);

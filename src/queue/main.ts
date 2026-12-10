@@ -21,8 +21,18 @@ import type { Exec } from "../gaia/run.ts";
 import { type Task, validateTask } from "../gaia/task.ts";
 import { readRunRecords } from "../report/main.ts";
 import { createClient, type GithubClient } from "../sobeck/github.ts";
+import { branchesToDelete } from "./branches.ts";
 import { parseConfig } from "./config.ts";
-import { readMergedBy, readOpenBotPrs, readOpenPrs, readPrStates, rebaseReader } from "./github.ts";
+import {
+  readBranches,
+  readMergedBy,
+  readMergedPrsFor,
+  readOpenBotPrs,
+  readOpenPrs,
+  readPrStates,
+  rebaseReader,
+  sobeckVerdict,
+} from "./github.ts";
 import { fileLock } from "./lock.ts";
 import { caffeinateCommand, night } from "./night.ts";
 import { type RebaseResult, rebasePrs } from "./rebase.ts";
@@ -127,6 +137,25 @@ function buildDeps(client: GithubClient, repo: string): TickDeps {
     },
     readPrs: (numbers) => readPrStates(client, repo, numbers),
     openBotPrs: async () => (await readOpenBotPrs(client, repo)).map((p) => p.number),
+    cleanBranches: async () => {
+      const branches = (await readBranches(client, repo)).filter((b) => b.name.startsWith("zd/"));
+      const prs = (
+        await Promise.all(branches.map((b) => readMergedPrsFor(client, repo, b.name)))
+      ).flat();
+      const doomed = branchesToDelete(branches, prs);
+      if (doomed.length === 0) return [];
+      const token = await installationToken(repo);
+      try {
+        const bot = createClient({ token });
+        for (const name of doomed) {
+          await bot.rest("DELETE", `/repos/${repo}/git/refs/heads/${name}`);
+          log(`deleted merged branch ${name}`);
+        }
+      } finally {
+        await revokeToken(token).catch(() => {});
+      }
+      return doomed;
+    },
     rebase: async (numbers) => {
       if (numbers.length === 0) return [];
       const wanted = new Set(numbers);
@@ -289,13 +318,22 @@ async function nightCommand(): Promise<number> {
   } catch {
     // no state file yet: nothing to list
   }
+  const openBotPrs = await read(() => readOpenBotPrs(client, repo));
+  const verdicts = new Map<number, string>();
+  if (typeof openBotPrs !== "string") {
+    for (const p of openBotPrs) {
+      const v = await sobeckVerdict(client, repo, p.headSha).catch(() => undefined);
+      if (v) verdicts.set(p.number, v);
+    }
+  }
   const text = renderSummary({
     repo,
     night: result,
     mergedByActions: await read(() =>
       readMergedBy(client, repo, result.startedAt, "github-actions[bot]"),
     ),
-    openBotPrs: await read(() => readOpenBotPrs(client, repo)),
+    openBotPrs,
+    verdicts,
     states,
     rebases,
     inbox: inboxSince(result.startedAt),
