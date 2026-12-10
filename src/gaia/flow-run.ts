@@ -385,6 +385,9 @@ export async function runFlow(
       { cwd: worktree, env: scrubbedEnv(process.env) },
     );
     if (r.status !== 0) log(`format: biome exited ${r.status}; the check will report it`);
+    // The commit takes the index, not the files on disk: stage the formatted files again, or
+    // the next stage would see the formatting as its own change.
+    must(exec("git", ["add", "--", ...names], { cwd: worktree }), "git add");
   };
 
   // Stages the diff since the last stage commit and reads it back from git.
