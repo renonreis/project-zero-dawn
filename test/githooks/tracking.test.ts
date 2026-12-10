@@ -103,7 +103,7 @@ test("hooks: the real git hooks reject and fill commits in a scratch repo", () =
         cwd: dir,
         encoding: "utf8",
         env: {
-          ...process.env,
+          ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("ZD_"))),
           ...env,
           GIT_AUTHOR_NAME: "t",
           GIT_AUTHOR_EMAIL: "t@t",
