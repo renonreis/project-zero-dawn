@@ -75,3 +75,15 @@ test("tick: a failing rebase step does not stop the states", async () => {
   assert.equal(f.written.length, 1);
   assert.ok(ENTRY);
 });
+
+test("tick: any open bot PR that fell behind main is offered to the safe rebase", async () => {
+  let offered: number[] = [];
+  const f = fakeTick([], {});
+  f.deps.openBotPrs = async () => [45, 46];
+  f.deps.rebase = async (numbers) => {
+    offered = numbers;
+    return [];
+  };
+  await tick(f.deps, { now: false });
+  assert.deepEqual(offered.sort(), [45, 46]);
+});
