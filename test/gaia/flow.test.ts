@@ -197,7 +197,13 @@ type FlowOpts = {
   events?: (n: number, stage: string) => string[] | undefined;
   sandbox?: Record<string, Result[]>; // by command, in order; default status 0
   missing?: string[]; // worktree paths that do not exist
+  spec?: string[]; // the spec's text per read (last repeats)
+  testText?: string[]; // test/a.test.ts per read (last repeats)
 };
+
+const SPEC_TEXT =
+  "- **AC-docs-glossary-1**: a glossary exists\n- **AC-docs-glossary-2**: it has terms\n";
+const TEST_TEXT = 'test("AC-docs-glossary-1 and AC-docs-glossary-2: ok", () => {});\n';
 
 const FINALS: Record<string, string> = {
   scope: '{"summary":"spec written"}',
@@ -237,6 +243,7 @@ function flowFake(opts: FlowOpts = {}) {
       const paths = args.includes("HEAD") ? staged : [...new Set([...committed, ...staged])];
       return ok(paths.map((p) => `M\0${p}\0`).join(""));
     }
+    if (cmd === "git" && args[0] === "ls-files") return ok("test/a.test.ts\0README.md\0");
     if (cmd === "git" && args.includes("-U0")) return ok("");
     if (cmd === "git" && args[0] === "rev-parse") return ok("abc123\n");
     if (cmd === "git" && args.includes("commit")) {
@@ -259,6 +266,8 @@ function flowFake(opts: FlowOpts = {}) {
     return ok();
   };
   let n = 0;
+  let specReads = 0;
+  let testReads = 0;
   const deps: Deps = {
     exec,
     claude: async ({ args, env, onLine }) => {
@@ -282,6 +291,9 @@ function flowFake(opts: FlowOpts = {}) {
     },
     readFile: (p) => {
       reads.push(p);
+      if (p.endsWith("/docs/specs/docs-glossary.md"))
+        return pick(opts.spec, specReads++) ?? SPEC_TEXT;
+      if (p.endsWith("/test/a.test.ts")) return pick(opts.testText, testReads++) ?? TEST_TEXT;
       if (files.has(p)) return files.get(p) ?? "";
       const m = /\/prompts\/stages\/(\w+)\.md$/.exec(p);
       return m ? `PROMPT-${m[1]} for <task-id>\n` : "context text";
@@ -491,6 +503,28 @@ test("flow run: the scope stage must write the spec", async () => {
     f.claudeCalls.filter((c) => c.stage === "scope")[1]?.args.at(-1) ?? "",
     /was not written/,
   );
+});
+
+test("flow run: a criterion with no covering test retries the test stage with the missing id", async () => {
+  const f = flowFake({
+    testText: ['test("AC-docs-glossary-1: only one", () => {});', TEST_TEXT],
+  });
+  assert.equal(await runFlow(mkTask(), PATHS, f.deps), "pr_opened");
+  const t = f.claudeCalls.filter((c) => c.stage === "test");
+  assert.equal(t.length, 2);
+  const message = t[1]?.args.at(-1) ?? "";
+  assert.match(message, /no covering test: AC-docs-glossary-2/);
+  assert.doesNotMatch(message, /AC-docs-glossary-1[,.]/);
+});
+
+test("flow run: a skipped test or a spec without criteria keeps retrying until the stage fails", async () => {
+  const skipped = flowFake({
+    testText: ['test.skip("AC-docs-glossary-1 AC-docs-glossary-2", () => {});'],
+  });
+  assert.equal(await runFlow(mkTask({}, { retries: 1 }), PATHS, skipped.deps), "stage_failed");
+  assert.deepEqual(stagesOf(skipped).filter((s) => s === "test").length, 2);
+  const empty = flowFake({ spec: ["no criteria here\n"] });
+  assert.equal(await runFlow(mkTask({}, { retries: 1 }), PATHS, empty.deps), "stage_failed");
 });
 
 test("flow run: a failing check goes back to develop in its session", async () => {

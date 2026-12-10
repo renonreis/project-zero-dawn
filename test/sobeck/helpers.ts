@@ -18,7 +18,7 @@ export function file(
 }
 
 export const trailers = (fn: string) =>
-  `Zd-Function: ${fn}\nZd-Run: r-1\nZd-Spec: docs/specs/x.md\nZd-Lane: green\nZd-Model: claude-sonnet-5-5`;
+  `Zd-Function: ${fn}\nZd-Run: r-1\nZd-Spec: docs/scope/scope.md#x\nZd-Lane: green\nZd-Model: claude-sonnet-5-5`;
 
 export const botMessage = (fn: string) => `${fn}(x): stage\n\n${trailers(fn)}\n`;
 
