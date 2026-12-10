@@ -14,7 +14,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { createClient } from "../sobeck/github.ts";
-import { runEval } from "./eval.ts";
+import { runEval, type SuiteName } from "./eval.ts";
 import { runFlow } from "./flow-run.ts";
 import { botEnv, installationToken, revokeToken } from "./github-app.ts";
 import type { ReviewPr } from "./own-review.ts";
@@ -99,9 +99,10 @@ function gaiaPaths(): Paths {
   };
 }
 
-// `eval run [--pr <n>] [--update-baseline]`
+// `eval run [--pr <n> | --suite flow|review|all] [--update-baseline]`
 async function evalCommand(args: string[]): Promise<number> {
-  const usage = "usage: node src/gaia/main.ts eval run [--pr <n>] [--update-baseline]";
+  const usage =
+    "usage: node src/gaia/main.ts eval run [--pr <n> | --suite flow|review|all] [--update-baseline]";
   if (args[0] !== "run") {
     console.error(usage);
     return 2;
@@ -110,29 +111,46 @@ async function evalCommand(args: string[]): Promise<number> {
   const updateBaseline = rest.includes("--update-baseline");
   const at = rest.indexOf("--pr");
   const pr = at >= 0 ? Number(rest[at + 1]) : undefined;
+  const suiteAt = rest.indexOf("--suite");
+  const suite = suiteAt >= 0 ? rest[suiteAt + 1] : undefined;
   const known = rest.filter(
-    (a, i) => a === "--update-baseline" || a === "--pr" || (at >= 0 && i === at + 1),
+    (a, i) =>
+      a === "--update-baseline" ||
+      a === "--pr" ||
+      a === "--suite" ||
+      (at >= 0 && i === at + 1) ||
+      (suiteAt >= 0 && i === suiteAt + 1),
   );
-  if (known.length !== rest.length || (pr !== undefined && !(Number.isInteger(pr) && pr > 0))) {
+  if (
+    known.length !== rest.length ||
+    (pr !== undefined && !(Number.isInteger(pr) && pr > 0)) ||
+    (suiteAt >= 0 && !["flow", "review", "all"].includes(suite ?? "")) ||
+    (pr !== undefined && suiteAt >= 0)
+  ) {
     console.error(usage);
     return 2;
   }
   const repo = repoName();
-  const outcome = await runEval({ repo, pr, updateBaseline }, gaiaPaths(), {
-    flow: deps,
-    runFlow,
-    github: async () => {
-      const token = await installationToken(repo);
-      return {
-        client: createClient({ token }),
-        env: botEnv(token, process.env),
-        revoke: () => revokeToken(token).catch(() => {}),
-      };
+  const outcome = await runEval(
+    { repo, pr, updateBaseline, suite: suite as SuiteName | undefined },
+    gaiaPaths(),
+    {
+      flow: deps,
+      runFlow,
+      github: async () => {
+        const token = await installationToken(repo);
+        return {
+          client: createClient({ token }),
+          env: botEnv(token, process.env),
+          revoke: () => revokeToken(token).catch(() => {}),
+        };
+      },
+      mkTmp: () => mkdtempSync(join(tmpdir(), "zd-eval-")),
+      rmTmp: (p) => rmSync(p, { recursive: true, force: true }),
+      reportsDir: join(ZD, "reports"),
+      env: process.env,
     },
-    mkTmp: () => mkdtempSync(join(tmpdir(), "zd-eval-")),
-    rmTmp: (p) => rmSync(p, { recursive: true, force: true }),
-    reportsDir: join(ZD, "reports"),
-  });
+  );
   console.log(JSON.stringify(outcome, null, 2));
   for (const e of outcome.errors) console.error(`eval: ${e}`);
   if (outcome.errors.length > 0) return 1;

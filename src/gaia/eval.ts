@@ -1,4 +1,6 @@
-// F3.3 eval suite: `node src/gaia/main.ts eval run [--pr <n>] [--update-baseline]`.
+// F3.3 eval suite: `node src/gaia/main.ts eval run [--pr <n> | --suite flow|review|all] [--update-baseline]`.
+// F4.5.4 adds the review suite (src/gaia/review-eval.ts); `--pr` picks the suites from the
+// paths the PR changes.
 //
 // What comes from where (this is the gate's integrity):
 // - The runner code, `evals/` and `evals/baseline.json` always come from `origin/main`.
@@ -11,8 +13,23 @@
 //
 // Every outside effect goes through `EvalDeps`, so tests run it with fakes.
 
+import { parsePolicy, touchesEvalGate } from "../policy/policy.ts";
 import type { GithubClient } from "../sobeck/github.ts";
 import type { FlowOptions } from "./flow-run.ts";
+import {
+  describeReviewSuite,
+  REVIEW_BASELINE_FILE,
+  type ReviewComparison,
+  type ReviewSuiteRun,
+  renderReviewReport,
+  reviewBaselineOf,
+  reviewBaselinePrBody,
+  routingChange,
+  runReviewSuite,
+  type Suites,
+  selectSuites,
+} from "./review-eval.ts";
+import { ROUTING_FILE } from "./routing.ts";
 import { type Deps, must, type Outcome, type Paths } from "./run.ts";
 import { type Task, validateTask } from "./task.ts";
 
@@ -24,6 +41,7 @@ const UNEXERCISED = ["src/gaia/flow.ts", "src/gaia/schemas.ts"] as const;
 export const EVAL_CONTEXT = "eval";
 export const BASELINE_FILE = "evals/baseline.json";
 export const EVAL_SPEC = "docs/architecture/slice-3.md";
+export const REVIEW_EVAL_SPEC = "docs/architecture/slice-4.5.md";
 export const BASELINE_MODEL = "claude-none"; // the commit-msg hook accepts only claude-* values
 export const MAX_RETRY_GROWTH = 1;
 export const MAX_TOKEN_GROWTH = 0.5;
@@ -146,13 +164,23 @@ export type EvalDeps = {
   mkTmp: () => string;
   rmTmp: (path: string) => void;
   reportsDir: string;
+  // The base of the review sessions' environment (scrubbed before use). Defaults to process.env.
+  env?: NodeJS.ProcessEnv;
 };
 
-export type EvalOptions = { repo: string; pr?: number; updateBaseline: boolean };
+export type SuiteName = "flow" | "review" | "all";
+export type EvalOptions = {
+  repo: string;
+  pr?: number;
+  updateBaseline: boolean;
+  suite?: SuiteName; // without --pr; default "flow"
+};
 
 export type EvalOutcome = {
   head?: string;
   comparisons: Comparison[];
+  suites?: Suites;
+  reviewComparisons?: ReviewComparison[];
   state: "success" | "failure";
   statusPosted: boolean;
   baselinePr?: string;
@@ -354,17 +382,26 @@ export function baselinePrBody(date: string, results: readonly EvalResult[], hea
   ].join("\n");
 }
 
-// A red PR as artemis that replaces evals/baseline.json. Never writes main directly.
+type BaselineTarget = {
+  file: string; // the file the PR replaces
+  content: string;
+  slug: string; // branch and run id: zd/artemis/<slug>-<date>
+  spec: string; // Zd-Spec
+  commit: string; // commit subject
+  title: string; // PR title
+  body: string;
+};
+
+// A red PR as artemis that replaces one baseline file. Never writes main directly.
 async function openBaselinePr(
   deps: EvalDeps,
   repoRoot: string,
   hooksDir: string,
-  results: readonly EvalResult[],
-  head: string,
+  target: BaselineTarget,
 ): Promise<string> {
   const { exec } = deps.flow;
   const date = dateOf(deps);
-  const branch = `zd/artemis/eval-baseline-${date}`;
+  const branch = `zd/artemis/${target.slug}-${date}`;
   const tmp = deps.mkTmp();
   const worktree = `${tmp}/wt`;
   const gh = await deps.github();
@@ -381,22 +418,19 @@ async function openBaselinePr(
       "git worktree add",
     );
     added = true;
-    deps.flow.writeFile(
-      `${worktree}/${BASELINE_FILE}`,
-      `${JSON.stringify(baselineOf(results), null, 2)}\n`,
-    );
-    must(exec("git", ["add", BASELINE_FILE], { cwd: worktree }), "git add");
+    deps.flow.writeFile(`${worktree}/${target.file}`, target.content);
+    must(exec("git", ["add", target.file], { cwd: worktree }), "git add");
     const env = {
       ...gh.env,
       ZD_FUNCTION: "artemis",
-      ZD_RUN_ID: `eval-baseline-${date}`,
-      ZD_SPEC: EVAL_SPEC,
+      ZD_RUN_ID: `${target.slug}-${date}`,
+      ZD_SPEC: target.spec,
       ZD_TASK_LANE: "red",
       ZD_MODEL: BASELINE_MODEL,
     };
     const hooks = `core.hooksPath=${hooksDir}/githooks`;
     must(
-      exec("git", ["-c", hooks, "commit", "-q", "-m", `test(evals): baseline of ${date}`], {
+      exec("git", ["-c", hooks, "commit", "-q", "-m", target.commit], {
         cwd: worktree,
         env,
       }),
@@ -417,13 +451,13 @@ async function openBaselinePr(
           "--head",
           branch,
           "--title",
-          `ARTEMIS: eval baseline ${date}`,
+          target.title,
           "--label",
           "lane:red",
           "--label",
           "zd:artemis",
           "--body",
-          baselinePrBody(date, results, head),
+          target.body,
         ],
         { cwd: worktree, env },
       ),
@@ -440,6 +474,33 @@ async function openBaselinePr(
     deps.rmTmp(tmp);
   }
 }
+
+// The suites a PR needs, from the paths it changes against origin/main (F4.5.4). A path that
+// cannot be read fails closed through `touchesEvalGate` and `routingChange`.
+function selectPrSuites(deps: EvalDeps, repoRoot: string, head: string): Suites {
+  const { exec } = deps.flow;
+  const changed = must(
+    exec("git", ["diff", "--name-only", "--no-renames", "-z", `origin/main...${head}`], {
+      cwd: repoRoot,
+    }),
+    "git diff changed paths",
+  )
+    .split("\0")
+    .filter((p) => p !== "");
+  const show = (ref: string, path: string) => {
+    const r = exec("git", ["show", `${ref}:${path}`], { cwd: repoRoot });
+    return r.status === 0 ? r.stdout : undefined;
+  };
+  const routing = changed.includes(ROUTING_FILE)
+    ? routingChange(show("origin/main", ROUTING_FILE), show(head, ROUTING_FILE))
+    : { review: false, other: false };
+  return selectSuites(changed, routing, (paths) =>
+    touchesEvalGate(parsePolicy(show("origin/main", "policy/risk.json") ?? ""), paths),
+  );
+}
+
+const clip140 = (text: string) =>
+  text.length > MAX_DESCRIPTION ? `${text.slice(0, MAX_DESCRIPTION - 1)}…` : text;
 
 async function postStatus(
   deps: EvalDeps,
@@ -477,81 +538,156 @@ export async function runEval(
     out.errors.push("--pr needs a PR number");
     return out;
   }
+  const suite = options.suite ?? "flow";
+  if (!["flow", "review", "all"].includes(suite)) {
+    out.errors.push("--suite is flow, review or all");
+    return out;
+  }
+  if (options.pr !== undefined && options.suite !== undefined) {
+    out.errors.push("--pr and --suite do not go together: a PR picks its suites from its paths");
+    return out;
+  }
+  if (options.updateBaseline && suite === "all") {
+    out.errors.push("--update-baseline needs one suite: --suite flow or --suite review");
+    return out;
+  }
+  let suites: Suites = {
+    flow: suite === "flow" || suite === "all",
+    review: suite === "review" || suite === "all",
+  };
   const tmp = deps.mkTmp();
   const candidate = `${tmp}/candidate`;
   let built = false;
   try {
     try {
       must(exec("git", ["fetch", "-q", "origin"], { cwd: paths.repo }), "git fetch");
-      if (options.pr !== undefined)
+      if (options.pr !== undefined) {
         out.head = await fetchPrHead(deps, options.repo, paths.repo, options.pr);
+        suites = selectPrSuites(deps, paths.repo, out.head);
+      }
+      out.suites = suites;
       const mainSha = must(
         exec("git", ["rev-parse", "origin/main"], { cwd: paths.repo }),
         "rev-parse",
       ).trim();
       buildCandidate(deps, paths.repo, candidate, out.head);
       built = true;
-      const { evals, baseline } = readSuite(deps, paths.repo);
 
       const results: EvalResult[] = [];
-      for (const entry of evals) {
-        deps.flow.log(`eval ${entry.task.id}: start (pin ${entry.pin.slice(0, 7)})`);
-        results.push(await runOne(deps, paths, candidate, entry));
-      }
-      out.comparisons = results.map((r) => compareEval(baseline.evals[r.id], r));
-      out.state = suiteState(out.comparisons);
-      // A run against main leaves one structured record, so the metrics report can bisect a
-      // regression to the PRs since the baseline. It has no `final` phase, so `toFinal`, the
-      // queue and `summarize` all skip it.
-      if (out.head === undefined) {
-        const baselineSha = exec(
-          "git",
-          ["log", "-1", "--format=%H", "origin/main", "--", BASELINE_FILE],
-          {
-            cwd: paths.repo,
-          },
-        );
-        deps.flow.appendLog({
-          kind: "eval",
-          phase: "suite",
-          subject: "main",
-          sha: mainSha,
-          baselineSha:
-            baselineSha.status === 0 && baselineSha.stdout.trim() !== ""
-              ? baselineSha.stdout.trim()
-              : undefined,
-          at: deps.flow.now().toISOString(),
-          comparisons: out.comparisons.map((c) => ({ id: c.id, verdict: c.verdict })),
-        });
-      }
-
-      // The in-process runner uses main's flow-run, flow and schemas. Only the prompts
-      // (and the other control files) of the candidate take effect, and the status says so.
       let note = "";
-      if (out.head !== undefined) {
-        const changed = must(
-          exec("git", ["diff", "--name-only", "origin/main", out.head, "--", ...UNEXERCISED], {
-            cwd: paths.repo,
-          }),
-          "git diff",
-        ).trim();
-        if (changed !== "") note = "; flow.ts/schemas.ts changes not exercised";
+      if (suites.flow) {
+        const { evals, baseline } = readSuite(deps, paths.repo);
+        for (const entry of evals) {
+          deps.flow.log(`eval ${entry.task.id}: start (pin ${entry.pin.slice(0, 7)})`);
+          results.push(await runOne(deps, paths, candidate, entry));
+        }
+        out.comparisons = results.map((r) => compareEval(baseline.evals[r.id], r));
+        // A run against main leaves one structured record, so the metrics report can bisect a
+        // regression to the PRs since the baseline. It has no `final` phase, so `toFinal`, the
+        // queue and `summarize` all skip it.
+        if (out.head === undefined) {
+          const baselineSha = exec(
+            "git",
+            ["log", "-1", "--format=%H", "origin/main", "--", BASELINE_FILE],
+            {
+              cwd: paths.repo,
+            },
+          );
+          deps.flow.appendLog({
+            kind: "eval",
+            phase: "suite",
+            subject: "main",
+            sha: mainSha,
+            baselineSha:
+              baselineSha.status === 0 && baselineSha.stdout.trim() !== ""
+                ? baselineSha.stdout.trim()
+                : undefined,
+            at: deps.flow.now().toISOString(),
+            comparisons: out.comparisons.map((c) => ({ id: c.id, verdict: c.verdict })),
+          });
+        }
+        // The in-process runner uses main's flow-run, flow and schemas. Only the prompts
+        // (and the other control files) of the candidate take effect, and the status says so.
+        if (out.head !== undefined) {
+          const changed = must(
+            exec("git", ["diff", "--name-only", "origin/main", out.head, "--", ...UNEXERCISED], {
+              cwd: paths.repo,
+            }),
+            "git diff",
+          ).trim();
+          if (changed !== "") note = "; flow.ts/schemas.ts changes not exercised";
+        }
       }
+      let review: ReviewSuiteRun | undefined;
+      if (suites.review) {
+        review = await runReviewSuite(
+          { flow: deps.flow, env: deps.env ?? process.env, mkTmp: deps.mkTmp, rmTmp: deps.rmTmp },
+          paths,
+          candidate,
+        );
+        out.reviewComparisons = review.comparisons;
+        if (out.head === undefined) {
+          deps.flow.appendLog({
+            kind: "eval",
+            phase: "review-suite",
+            subject: "main",
+            sha: mainSha,
+            at: deps.flow.now().toISOString(),
+            comparisons: review.comparisons.map((c) => ({
+              reviewer: c.reviewer,
+              verdict: c.verdict,
+            })),
+          });
+        }
+      }
+      const flowState = suites.flow ? suiteState(out.comparisons) : "success";
+      const reviewState = review === undefined ? "success" : review.state;
+      out.state = flowState === "success" && reviewState === "success" ? "success" : "failure";
+
       const subject = out.head ? `PR #${options.pr} @ ${out.head}` : `main @ ${mainSha}`;
       const date = dateOf(deps);
       const file = `${deps.reportsDir}/eval-${date}.md`;
+      const notes = note === "" ? [] : [note.slice(2)];
+      const flowReport = suites.flow
+        ? renderReport(date, subject, out.comparisons, out.state, notes)
+        : [`# Eval report ${date}`, "", `Subject: ${subject}`, `Status: ${out.state}`, ""].join(
+            "\n",
+          );
       deps.flow.writeFile(
         file,
-        renderReport(date, subject, out.comparisons, out.state, note === "" ? [] : [note.slice(2)]),
+        review === undefined ? flowReport : `${flowReport}\n${renderReviewReport(review)}`,
       );
       out.report = file;
 
       if (out.head !== undefined && options.pr !== undefined) {
-        await postStatus(deps, options.repo, out.head, out.state, describe(out.comparisons, note));
+        const parts = [
+          ...(suites.flow ? [describe(out.comparisons, note)] : []),
+          ...(review ? [describeReviewSuite(review.comparisons)] : []),
+        ];
+        await postStatus(deps, options.repo, out.head, out.state, clip140(parts.join(" | ")));
         out.statusPosted = true;
       }
-      if (options.updateBaseline) {
-        out.baselinePr = await openBaselinePr(deps, paths.repo, candidate, results, mainSha);
+      if (options.updateBaseline && review !== undefined) {
+        const date2 = dateOf(deps);
+        out.baselinePr = await openBaselinePr(deps, paths.repo, candidate, {
+          file: REVIEW_BASELINE_FILE,
+          content: `${JSON.stringify(reviewBaselineOf(review.counts), null, 2)}\n`,
+          slug: "review-eval-baseline",
+          spec: REVIEW_EVAL_SPEC,
+          commit: `test(evals): review baseline of ${date2}`,
+          title: `ARTEMIS: review eval baseline ${date2}`,
+          body: reviewBaselinePrBody(date2, review, mainSha),
+        });
+      } else if (options.updateBaseline) {
+        out.baselinePr = await openBaselinePr(deps, paths.repo, candidate, {
+          file: BASELINE_FILE,
+          content: `${JSON.stringify(baselineOf(results), null, 2)}\n`,
+          slug: "eval-baseline",
+          spec: EVAL_SPEC,
+          commit: `test(evals): baseline of ${dateOf(deps)}`,
+          title: `ARTEMIS: eval baseline ${dateOf(deps)}`,
+          body: baselinePrBody(dateOf(deps), results, mainSha),
+        });
       }
     } catch (error) {
       out.errors.push(error instanceof Error ? error.message : String(error));
