@@ -20,7 +20,7 @@ import { botEnv, installationToken, revokeToken } from "../gaia/github-app.ts";
 import type { Exec } from "../gaia/run.ts";
 import { type Task, validateTask } from "../gaia/task.ts";
 import { readRunRecords } from "../report/main.ts";
-import { readMergedBotPrs, readSuspects } from "../report/read.ts";
+import { readMergedBotPrs, readRepoFile, readSuspects } from "../report/read.ts";
 import { createClient, type GithubClient } from "../sobeck/github.ts";
 import { branchesToDelete } from "./branches.ts";
 import { parseConfig } from "./config.ts";
@@ -35,7 +35,8 @@ import {
   sobeckVerdict,
 } from "./github.ts";
 import { fileLock } from "./lock.ts";
-import { caffeinateCommand, night } from "./night.ts";
+import { caffeinateCommand, type NightDeps, night, type PrWorkItem } from "./night.ts";
+import { planPrWork, readPrWork } from "./pr-work.ts";
 import { type RebaseResult, rebasePrs } from "./rebase.ts";
 import { deriveStates, neededPrs, type QueueState } from "./state.ts";
 import { type InboxNote, renderSummary, summaryFile } from "./summary.ts";
@@ -253,6 +254,39 @@ async function tickCommand(args: string[]): Promise<number> {
   return 0;
 }
 
+// Runs `gaia review --pr <n>` or `gaia eval run --pr <n>` as a child, from this checkout, and
+// reads the JSON it prints. A review never uses `--again`, so a SHA with a status is never
+// re-rolled. A non-zero exit is a normal outcome (a failing status); only an unreadable
+// result is reported as an error.
+function runPrWork(item: PrWorkItem): Promise<{
+  outcome: string;
+  outputTokens: number;
+  usageLimit: boolean;
+}> {
+  const args =
+    item.kind === "review"
+      ? ["review", "--pr", String(item.pr)]
+      : ["eval", "run", "--pr", String(item.pr)];
+  return new Promise((done, fail) => {
+    const child = spawn(process.execPath, [join(checkoutRoot(), "src/gaia/main.ts"), ...args], {
+      cwd: checkoutRoot(),
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    let out = "";
+    child.stdout.on("data", (d) => {
+      out += String(d);
+    });
+    child.on("error", fail);
+    child.on("close", () => {
+      try {
+        done(readPrWork(item.kind, JSON.parse(out)));
+      } catch {
+        done({ outcome: "error", outputTokens: 0, usageLimit: false });
+      }
+    });
+  });
+}
+
 function inboxSince(since: Date): InboxNote[] {
   const dir = join(ZD, "inbox");
   if (!existsSync(dir)) return [];
@@ -291,7 +325,18 @@ async function nightCommand(): Promise<number> {
 
   const repo = repoName();
   const client = createClient({ token: readToken() });
-  const deps = buildDeps(client, repo);
+  const prWorkNotes: string[] = [];
+  const deps: NightDeps = {
+    ...buildDeps(client, repo),
+    planPrWork: async () => {
+      const plan = await planPrWork(client, repo, await readOpenBotPrs(client, repo), () =>
+        readRepoFile(client, repo, "policy/risk.json", "main"),
+      );
+      prWorkNotes.push(...plan.notes);
+      return plan.items;
+    },
+    runPrWork: (item) => runPrWork(item),
+  };
   const result = await night(deps, config.night);
   if (result.stopReason === "locked") {
     console.error("queue: another holder has the lock; nothing ran");
@@ -352,6 +397,7 @@ async function nightCommand(): Promise<number> {
     rebases,
     inbox: inboxSince(result.startedAt),
     suspects,
+    prWorkNotes,
   });
   const file = join(ZD, "reports", summaryFile(result.startedAt.toISOString().slice(0, 10)));
   mkdirSync(dirname(file), { recursive: true });

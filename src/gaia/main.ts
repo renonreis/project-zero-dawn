@@ -17,7 +17,8 @@ import { createClient } from "../sobeck/github.ts";
 import { runEval } from "./eval.ts";
 import { runFlow } from "./flow-run.ts";
 import { botEnv, installationToken, revokeToken } from "./github-app.ts";
-import { runReview } from "./review.ts";
+import type { ReviewPr } from "./own-review.ts";
+import { type ReviewDeps, runReview } from "./review.ts";
 import { type Deps, type Paths, runTask } from "./run.ts";
 import { validateTask } from "./task.ts";
 
@@ -149,19 +150,8 @@ function readToken(): string {
   return r.stdout.trim();
 }
 
-// `review --pr <n> [--again]`
-async function reviewCommand(args: string[]): Promise<number> {
-  const usage = "usage: node src/gaia/main.ts review --pr <n> [--again]";
-  const again = args.includes("--again");
-  const at = args.indexOf("--pr");
-  const pr = at >= 0 ? Number(args[at + 1]) : Number.NaN;
-  const known = args.filter((a, i) => a === "--again" || a === "--pr" || (at >= 0 && i === at + 1));
-  if (known.length !== args.length || !(Number.isInteger(pr) && pr > 0)) {
-    console.error(usage);
-    return 2;
-  }
-  const repo = repoName();
-  const outcome = await runReview({ repo, pr, again }, gaiaPaths(), {
+function reviewDeps(repo: string): ReviewDeps {
+  return {
     flow: deps,
     reader: createClient({ token: readToken() }),
     github: async () => {
@@ -174,7 +164,38 @@ async function reviewCommand(args: string[]): Promise<number> {
     env: process.env,
     mkTmp: () => mkdtempSync(join(tmpdir(), "zd-review-")),
     rmTmp: (p) => rmSync(p, { recursive: true, force: true }),
-  });
+  };
+}
+
+// The review a run gives its own yellow PR, within the run's remaining caps.
+const reviewPr: ReviewPr = async ({ pr, maxOutputTokens, maxWallMs }) => {
+  const repo = repoName();
+  const out = await runReview(
+    { repo, pr, again: false, maxOutputTokens, maxWallMs },
+    gaiaPaths(),
+    reviewDeps(repo),
+  );
+  return {
+    outputTokens: out.outputTokens,
+    usageLimit: out.usageLimit,
+    states: out.results.map((r) => `${r.context}: ${r.state}`),
+    errors: out.errors,
+  };
+};
+
+// `review --pr <n> [--again]`
+async function reviewCommand(args: string[]): Promise<number> {
+  const usage = "usage: node src/gaia/main.ts review --pr <n> [--again]";
+  const again = args.includes("--again");
+  const at = args.indexOf("--pr");
+  const pr = at >= 0 ? Number(args[at + 1]) : Number.NaN;
+  const known = args.filter((a, i) => a === "--again" || a === "--pr" || (at >= 0 && i === at + 1));
+  if (known.length !== args.length || !(Number.isInteger(pr) && pr > 0)) {
+    console.error(usage);
+    return 2;
+  }
+  const repo = repoName();
+  const outcome = await runReview({ repo, pr, again }, gaiaPaths(), reviewDeps(repo));
   console.log(JSON.stringify(outcome, null, 2));
   for (const e of outcome.errors) console.error(`review: ${e}`);
   if (outcome.errors.length > 0) return 1;
@@ -203,7 +224,7 @@ async function main(): Promise<number> {
   }
   const paths = gaiaPaths();
   const run = checked.task.flow === "feature" ? runFlow : runTask;
-  const outcome = await run(checked.task, paths, deps);
+  const outcome = await run(checked.task, paths, { ...deps, reviewPr });
   return outcome === "pr_opened" ? 0 : 1;
 }
 

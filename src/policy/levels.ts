@@ -6,8 +6,8 @@ import { readFileSync } from "node:fs";
 
 export type LevelLane = "green" | "yellow";
 
-// Legal values in the file in slice 3. Yellow 3 may be written, but SOBECK never clears
-// yellow on its own while YELLOW_AUTO_ENABLED is off.
+// Legal values in the file. Yellow 3 may be written (by a promotion PR); SOBECK clears yellow
+// on its own only at 3, with the review gate, and only while YELLOW_AUTO_ENABLED is on.
 export const LEGAL_LEVELS: Record<LevelLane, readonly number[]> = {
   green: [1, 2],
   yellow: [1, 2, 3],

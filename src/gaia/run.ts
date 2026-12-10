@@ -6,6 +6,7 @@ import { compressOutput } from "../hooks/decide.ts";
 import { laneOfDiff } from "../policy/lane.ts";
 import { LANES_BY_RISK, type Lane, loadPolicyFile } from "../policy/policy.ts";
 import { addedLinesByFile, parseNameStatus, withAddedLines } from "./diff.ts";
+import { type ReviewPr, reviewOwnPr } from "./own-review.ts";
 import { scrubbedEnv, seatbeltProfile } from "./sandbox.ts";
 import { emptyStats, foldEvent, isUsageLimit, type StreamStats } from "./stream.ts";
 import { buildPrompt, type Task } from "./task.ts";
@@ -34,6 +35,8 @@ export type Deps = {
   botEnv: () => Promise<{ env: NodeJS.ProcessEnv; revoke: () => Promise<void> }>;
   now: () => Date;
   log: (message: string) => void;
+  // Reviews a PR the run opened (F4.1). Set by the CLI only; never in a dry run or an eval.
+  reviewPr?: ReviewPr;
 };
 
 export type Paths = {
@@ -183,6 +186,8 @@ export async function runTask(task: Task, paths: Paths, deps: Deps): Promise<Out
   let pr: string | undefined;
   let controlSha: string | undefined;
   let detail: string | undefined;
+  let reviewNote: string | undefined; // the run's review of its own yellow PR, if any
+  const deadline = started.getTime() + task.caps.wallMinutes * 60_000;
 
   const base = {
     runId,
@@ -241,7 +246,6 @@ export async function runTask(task: Task, paths: Paths, deps: Deps): Promise<Out
 
     let prompt = buildPrompt(task, contextFiles);
     let first = true;
-    const deadline = started.getTime() + task.caps.wallMinutes * 60_000;
     for (;;) {
       // 4. One model session (or a resume with only the compressed failure).
       let capHit = false;
@@ -372,6 +376,21 @@ export async function runTask(task: Task, paths: Paths, deps: Deps): Promise<Out
       await bot.revoke();
     }
     outcome = "pr_opened";
+    // A yellow PR is reviewed in the same run, within what is left of the caps. A failure
+    // here never changes the outcome.
+    const got = await reviewOwnPr(deps, paths, {
+      worktree,
+      prUrl: pr,
+      maxOutputTokens: task.caps.outputTokens - stats.usage.output,
+      maxWallMs: deadline - deps.now().getTime(),
+    });
+    if (got) {
+      stats = {
+        ...stats,
+        usage: { ...stats.usage, output: stats.usage.output + got.outputTokens },
+      };
+      reviewNote = got.note;
+    }
     return outcome;
   } catch (error) {
     outcome = "error";
@@ -393,6 +412,7 @@ export async function runTask(task: Task, paths: Paths, deps: Deps): Promise<Out
       hookDenials: denials,
       outcome,
       detail,
+      ...(reviewNote ? { review: reviewNote } : {}),
       pr,
       worktree,
     });

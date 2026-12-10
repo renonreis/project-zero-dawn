@@ -2,6 +2,9 @@
 // the first of: a usage limit, the time cap, the run cap, the token cap, N runs in a row
 // that end in neither `pr_opened` nor `no_changes`, or no ready task left. It holds the
 // queue lock for the whole loop, so the 5-minute tick finds the lock taken and leaves.
+// When the tasks are done (and the safe rebase of the last pass is behind it), it reviews
+// and evaluates the open bot PRs that need it, under the same caps. Only the night loop
+// does this; `tick` never calls a model.
 
 import type { Task } from "../gaia/task.ts";
 import type { FinalRecord } from "../report/facts.ts";
@@ -21,23 +24,38 @@ export type StopReason =
 
 export type NightRun = { task: string; outcome: string; outputTokens: number; startedAt: string };
 
+// One review or eval of an open bot PR (F4.1), run as `gaia review` or `gaia eval run`.
+export type PrWorkItem = { pr: number; head: string; kind: "review" | "eval" };
+export type PrWorkRun = PrWorkItem & { outcome: string; outputTokens: number; startedAt: string };
+
+export type NightDeps = TickDeps & {
+  // What the open bot PRs need, read fresh (a rebase changes head SHAs): reviews first.
+  planPrWork?: () => Promise<PrWorkItem[]>;
+  runPrWork?: (
+    item: PrWorkItem,
+  ) => Promise<{ outcome: string; outputTokens: number; usageLimit: boolean }>;
+};
+
 export type NightResult = {
   startedAt: Date;
   endedAt: Date;
   stopReason: StopReason;
   runs: NightRun[];
+  prWork: PrWorkRun[];
   outputTokens: number;
 };
 
 const GOOD = new Set(["pr_opened", "no_changes"]);
 
-export async function night(deps: TickDeps, config: NightConfig): Promise<NightResult> {
+export async function night(deps: NightDeps, config: NightConfig): Promise<NightResult> {
   const startedAt = deps.now();
+  const work: PrWorkRun[] = [];
   const result = (stopReason: StopReason, runs: NightRun[], tokens: number): NightResult => ({
     startedAt,
     endedAt: deps.now(),
     stopReason,
     runs,
+    prWork: work,
     outputTokens: tokens,
   });
   const lock = acquire(deps.lock);
@@ -47,16 +65,16 @@ export async function night(deps: TickDeps, config: NightConfig): Promise<NightR
   let failures = 0;
   let idleSince: number | undefined;
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-  try {
+  const loop = async (): Promise<StopReason> => {
     for (;;) {
       if (deps.now().getTime() - startedAt.getTime() >= config.maxHours * 3_600_000)
-        return result("time_cap", runs, tokens);
-      if (runs.length >= config.maxRuns) return result("run_cap", runs, tokens);
-      if (tokens >= config.maxOutputTokens) return result("token_cap", runs, tokens);
+        return "time_cap";
+      if (runs.length >= config.maxRuns) return "run_cap";
+      if (tokens >= config.maxOutputTokens) return "token_cap";
 
       const tick = await runTick(deps, { now: false });
-      if (tick.status === "backoff") return result("usage_limit", runs, tokens);
-      if (tick.status !== "done") return result("no_ready_task", runs, tokens);
+      if (tick.status === "backoff") return "usage_limit";
+      if (tick.status !== "done") return "no_ready_task";
       const ready = tick.states.find((s) => s.state === "ready");
       const task: Task | undefined =
         ready && queuedTasks(deps.loadTasks()).find((t) => t.id === ready.task);
@@ -77,7 +95,7 @@ export async function night(deps: TickDeps, config: NightConfig): Promise<NightR
           await sleep(60_000);
           continue;
         }
-        return result("no_ready_task", runs, tokens);
+        return "no_ready_task";
       }
       idleSince = undefined;
 
@@ -90,11 +108,52 @@ export async function night(deps: TickDeps, config: NightConfig): Promise<NightR
         startedAt: final.startedAt ?? deps.now().toISOString(),
       });
       tokens += final.outputTokens;
-      if (outcome === "usage_limit") return result("usage_limit", runs, tokens);
+      if (outcome === "usage_limit") return "usage_limit";
       failures = GOOD.has(outcome) ? 0 : failures + 1;
-      if (failures >= config.maxConsecutiveFailures)
-        return result("consecutive_failures", runs, tokens);
+      if (failures >= config.maxConsecutiveFailures) return "consecutive_failures";
     }
+  };
+
+  // Reviews and evals of open bot PRs, under the caps of the loop. Each item is one run.
+  const prPhase = async (): Promise<StopReason | undefined> => {
+    if (!deps.planPrWork || !deps.runPrWork) return undefined;
+    let items: PrWorkItem[];
+    try {
+      items = await deps.planPrWork();
+    } catch (error) {
+      deps.log(`PR review step failed: ${error instanceof Error ? error.message : error}`);
+      return undefined;
+    }
+    for (const item of items) {
+      if (deps.backoff() !== undefined) return "usage_limit";
+      if (deps.now().getTime() - startedAt.getTime() >= config.maxHours * 3_600_000)
+        return "time_cap";
+      if (runs.length + work.length >= config.maxRuns) return "run_cap";
+      if (tokens >= config.maxOutputTokens) return "token_cap";
+      const at = deps.now().toISOString();
+      let done: { outcome: string; outputTokens: number; usageLimit: boolean };
+      try {
+        done = await deps.runPrWork(item);
+      } catch (error) {
+        deps.log(
+          `${item.kind} of #${item.pr} failed: ${error instanceof Error ? error.message : error}`,
+        );
+        done = { outcome: "error", outputTokens: 0, usageLimit: false };
+      }
+      work.push({ ...item, outcome: done.outcome, outputTokens: done.outputTokens, startedAt: at });
+      tokens += done.outputTokens;
+      if (done.usageLimit) return "usage_limit";
+    }
+    return undefined;
+  };
+
+  try {
+    const reason = await loop();
+    // A usage limit or a spent cap leaves nothing for the PR step.
+    if (reason !== "no_ready_task" && reason !== "consecutive_failures") {
+      return result(reason, runs, tokens);
+    }
+    return result((await prPhase()) ?? reason, runs, tokens);
   } finally {
     lock.release();
   }
