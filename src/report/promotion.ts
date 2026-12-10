@@ -1,0 +1,112 @@
+// F3.2 promotion rule. Pure: it decides which lane may move up one level, and the
+// `promote` command turns that into a red PR. Red code on purpose (D7): only the
+// engineer can raise autonomy, and an unclear input proposes nothing.
+
+import { effectiveLevel, fileLevel, type LevelsLoad } from "../policy/levels.ts";
+import { type IncidentRead, isAgentPr, laneOf, type PrFact } from "./facts.ts";
+
+export const PROMOTION_MIN_PRS = 20;
+export const PROMOTION_MIN_AGE_DAYS = 14;
+
+const DAY_MS = 86_400_000;
+
+export type PromotableLane = "green" | "yellow";
+export const PROMOTABLE_LANES: readonly PromotableLane[] = ["green", "yellow"];
+
+export type PromotionInput = {
+  repo: string;
+  now: Date;
+  levels: LevelsLoad;
+  // The date of the newest commit on main that touched policy/levels.json.
+  levelsChangedAt: string | undefined;
+  incidents: IncidentRead;
+  prs: PrFact[]; // merged PRs of the repo; only agent PRs count
+};
+
+export type LanePromotion = {
+  lane: PromotableLane;
+  fileLevel: number;
+  effectiveLevel: number;
+  // The level to write: effective level + 1, never file level + 1. Undefined when none.
+  target: number | undefined;
+  qualifies: boolean;
+  // The file already says `target` (the lane is held below it by a demotion), so a PR
+  // would change nothing. The engineer has to act by hand.
+  noop: boolean;
+  prs: PrFact[]; // the qualifying PRs, oldest first
+  reasons: string[];
+};
+
+export function evaluatePromotion(input: PromotionInput): LanePromotion[] {
+  return PROMOTABLE_LANES.map((lane) => evaluateLane(input, lane));
+}
+
+function evaluateLane(input: PromotionInput, lane: PromotableLane): LanePromotion {
+  const result: LanePromotion = {
+    lane,
+    fileLevel: 1,
+    effectiveLevel: 1,
+    target: undefined,
+    qualifies: false,
+    noop: false,
+    prs: [],
+    reasons: [],
+  };
+  const no = (reason: string): LanePromotion => {
+    result.reasons.push(reason);
+    return result;
+  };
+
+  const { levels, incidents } = input;
+  if (!levels.ok) return no(levels.reason);
+  if (!levels.repos.has(input.repo.toLowerCase())) {
+    return no(`policy/levels.json has no entry for ${input.repo}`);
+  }
+  result.fileLevel = fileLevel(levels, input.repo, lane);
+  if (!incidents.ok) return no(`reverts and escapes unreadable: ${incidents.reasons.join("; ")}`);
+  const demotions = lane === "green" ? incidents.green : incidents.yellow;
+  result.effectiveLevel = effectiveLevel(result.fileLevel, demotions);
+
+  // The only legal moves in slice 3 are 1 to 2, green and yellow. Yellow 2 to 3 waits for
+  // slice 4's review gate, and green has no level 3.
+  if (result.effectiveLevel !== 1) {
+    return no(`effective level is ${result.effectiveLevel}: no legal move up in slice 3`);
+  }
+
+  const changed = Date.parse(input.levelsChangedAt ?? "");
+  if (Number.isNaN(changed))
+    return no("the date of the last change to policy/levels.json is unknown");
+
+  // PRs of this lane merged strictly after the last levels change. A merge date that
+  // cannot be read keeps the PR here (it can still block) but never makes it mature.
+  const since = input.prs.filter((p) => {
+    if (!isAgentPr(p) || laneOf(p) !== lane || p.repo.toLowerCase() !== input.repo.toLowerCase()) {
+      return false;
+    }
+    const at = Date.parse(p.mergedAt);
+    return Number.isNaN(at) || at > changed;
+  });
+  const cutoff = input.now.getTime() - PROMOTION_MIN_AGE_DAYS * DAY_MS;
+  const mature = since.filter((p) => Date.parse(p.mergedAt) <= cutoff);
+  const hit = new Set(since.map((p) => p.number));
+  const blocked = incidents.incidents.filter((i) => i.lane === lane && hit.has(i.pr));
+
+  if (blocked.length > 0) {
+    return no(
+      `a revert or escape targets ${[...new Set(blocked.map((i) => `#${i.pr}`))].join(", ")}`,
+    );
+  }
+  if (mature.length < PROMOTION_MIN_PRS) {
+    return no(
+      `${mature.length} agent PR(s) merged at least ${PROMOTION_MIN_AGE_DAYS} days ago since the last levels change (${since.length} merged in all); ${PROMOTION_MIN_PRS} needed`,
+    );
+  }
+  result.prs = mature.sort((a, b) => Date.parse(a.mergedAt) - Date.parse(b.mergedAt));
+  result.target = result.effectiveLevel + 1;
+  result.qualifies = true;
+  result.noop = result.target === result.fileLevel;
+  result.reasons.push(
+    `${mature.length} agent PRs merged at least ${PROMOTION_MIN_AGE_DAYS} days ago, none reverted or escaped`,
+  );
+  return result;
+}
