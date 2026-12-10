@@ -12,6 +12,7 @@ import {
   writeAllowed,
 } from "../../src/gaia/flow.ts";
 import { isLoadFailure, oneLine, runFlow, symlinksIn } from "../../src/gaia/flow-run.ts";
+import { loadRouting, parseRouting, ROUTED_STAGES } from "../../src/gaia/routing.ts";
 import type { Deps, Exec, Paths } from "../../src/gaia/run.ts";
 import { parseFinalMessage, parseFinding, parseStageOutput } from "../../src/gaia/schemas.ts";
 import { type Task, validateTask } from "../../src/gaia/task.ts";
@@ -38,18 +39,18 @@ const mkTask = (extra: Record<string, unknown> = {}, caps: Record<string, unknow
 
 test("flow: stages in order, with the models and write rules of the spec", () => {
   assert.deepEqual(
-    FEATURE_FLOW.map((s) => [s.name, s.function, s.model, s.session]),
+    FEATURE_FLOW.map((s) => [s.name, s.function, s.routed, s.session]),
     [
-      ["scope", "demeter", "claude-opus-5-5", true],
-      ["architect", "eleuthia", "claude-opus-5-5", true],
-      ["develop", "hephaestus", "claude-sonnet-5-5", true],
-      ["check", "hades", null, false],
-      ["test", "artemis", "claude-sonnet-5-5", true],
-      ["document", "apollo", "claude-haiku-5-5", true],
-      ["pr", "gaia", null, false],
+      ["scope", "demeter", true, true],
+      ["architect", "eleuthia", true, true],
+      ["develop", "hephaestus", true, true],
+      ["check", "hades", false, false],
+      ["test", "artemis", true, true],
+      ["document", "apollo", true, true],
+      ["pr", "gaia", false, false],
     ],
   );
-  for (const s of FEATURE_FLOW) assert.equal(s.prompt !== null, s.model !== null);
+  for (const s of FEATURE_FLOW) assert.equal(s.prompt !== null, s.routed);
   const can = (stage: StageName, path: string, planned: string[] = []) =>
     writeAllowed(stageDef(stage), "t1", path, planned);
   assert.equal(can("scope", "docs/specs/t1.md"), true);
@@ -202,8 +203,14 @@ type FlowOpts = {
   status?: (n: number) => string; // `git status --porcelain`, by call number
   spec?: string[]; // the spec's text per read (last repeats)
   testText?: string[]; // test/a.test.ts per read (last repeats)
+  routing?: string; // the control copy's routing.json
+  noRouting?: boolean; // the control copy has no routing.json
 };
 
+const ROUTING_TEXT = readFileSync(
+  new URL("../../prompts/stages/routing.json", import.meta.url),
+  "utf8",
+);
 const SPEC_TEXT =
   "- **AC-docs-glossary-1**: a glossary exists\n- **AC-docs-glossary-2**: it has terms\n";
 const TEST_TEXT = 'test("AC-docs-glossary-1 and AC-docs-glossary-2: ok", () => {});\n';
@@ -300,6 +307,7 @@ function flowFake(opts: FlowOpts = {}) {
         return pick(opts.spec, specReads++) ?? SPEC_TEXT;
       if (p.endsWith("/test/a.test.ts")) return pick(opts.testText, testReads++) ?? TEST_TEXT;
       if (files.has(p)) return files.get(p) ?? "";
+      if (p.endsWith("/prompts/stages/routing.json")) return opts.routing ?? ROUTING_TEXT;
       const m = /\/prompts\/stages\/(\w+)\.md$/.exec(p);
       return m ? `PROMPT-${m[1]} for <task-id>\n` : "context text";
     },
@@ -311,6 +319,7 @@ function flowFake(opts: FlowOpts = {}) {
         !p.startsWith(`${PATHS.tasks}/`) &&
         !p.startsWith(`${PATHS.inbox}/`) &&
         !p.endsWith(".denials.jsonl") &&
+        !(opts.noRouting && p.endsWith("/prompts/stages/routing.json")) &&
         !(opts.missing ?? []).some((m) => p.endsWith(`/${m}`))),
     botEnv: async () => ({ env: { GH_TOKEN: "bot" }, revoke: async () => {} }),
     now: () => new Date("2026-12-10T10:00:00Z"),
@@ -1270,4 +1279,203 @@ test("stage blame: a stage that fails on its own checks is not blamed on an olde
   assert.equal(failedGateOf(finalOf(g)), undefined);
   assert.equal(finalOf(g)?.failedStage, "develop");
   assert.match(diagCalls(g)[0]?.args.at(-1) ?? "", /Name: develop/);
+});
+
+// ---- dry run (F3.3) ----
+
+const PIN = "c".repeat(40);
+const DRY = { dryRun: true, baseRef: PIN, kind: "eval" } as const;
+
+test("dry run: no push, no PR, no token; commits stay local; kind is on every record", async () => {
+  const f = flowFake();
+  let minted = 0;
+  f.deps.botEnv = async () => {
+    minted++;
+    return { env: { GH_TOKEN: "bot" }, revoke: async () => {} };
+  };
+  assert.equal(await runFlow(mkTask(), PATHS, f.deps, DRY), "passed");
+  assert.equal(minted, 0, "no bot token is minted");
+  assert.ok(!pushed(f), "no push and no gh call");
+  assert.equal(f.ghArgs.length, 0);
+  assert.equal(f.commits.length, 5, "one local commit per model stage");
+  for (const c of f.commits) {
+    assert.match(c.line, /core\.hooksPath=.*\/githooks/, "the control copy's hooks");
+    assert.equal(c.env.GH_TOKEN, undefined);
+    assert.equal(c.env.GITHUB_TOKEN, undefined);
+    assert.equal(c.env.GIT_CONFIG_COUNT, undefined, "no credential header");
+    assert.match(String(c.env.GIT_AUTHOR_NAME), /\[bot\]$/);
+  }
+  assert.ok(f.logs.length > 0);
+  for (const r of f.logs) assert.equal(r.kind, "eval", String(r.phase));
+  assert.equal(finalOf(f)?.outcome, "passed");
+  assert.equal(finalOf(f)?.pr, undefined);
+});
+
+test("dry run: the worktree starts at baseRef, detached, and every diff is measured from it", async () => {
+  const f = flowFake();
+  await runFlow(mkTask(), PATHS, f.deps, DRY);
+  const add = f.calls.find((c) => c.startsWith("git worktree add"));
+  assert.match(add ?? "", new RegExp(`^git worktree add -q --detach /runs/\\S+ ${PIN}$`));
+  assert.ok(!f.calls.some((c) => c.includes("-b zd/")), "no branch is made");
+  const gitCalls = f.calls.filter((c) => c.startsWith("git ") && /diff|show/.test(c));
+  assert.ok(gitCalls.length > 0);
+  assert.ok(!gitCalls.some((c) => c.includes("origin/main")), "no diff or show uses origin/main");
+  assert.ok(gitCalls.some((c) => c.includes(PIN)));
+  assert.ok(!f.calls.some((c) => c.includes("fetch")), "the control copy is not refreshed");
+});
+
+test("dry run: the worktree is removed on a pass and on a fail, and nothing is diagnosed", async () => {
+  const pass = flowFake();
+  assert.equal(await runFlow(mkTask(), PATHS, pass.deps, DRY), "passed");
+  assert.ok(pass.calls.some((c) => c.startsWith("git worktree remove --force /runs/")));
+
+  const fail = flowFake({ missing: ["src/a.ts"] });
+  const outcome = await runFlow(mkTask({}, { retries: 1 }), PATHS, fail.deps, DRY);
+  assert.equal(outcome, "stage_failed");
+  assert.ok(fail.calls.some((c) => c.startsWith("git worktree remove --force /runs/")));
+  assert.ok(!stagesOf(fail).includes("diagnose"), "no MINERVA session for a scratch run");
+  assert.ok(
+    ![...fail.files.keys()].some((p) => p.startsWith(PATHS.inbox) || p.startsWith(PATHS.tasks)),
+  );
+  for (const r of fail.logs) assert.equal(r.kind, "eval");
+  assert.ok(!pushed(fail));
+});
+
+test("dry run: a failing final gate is the usual failure outcome, not passed", async () => {
+  const f = flowFake({ sandbox: { "pnpm check && pnpm test": [{ status: 1, out: "boom" }] } });
+  const outcome = await runFlow(mkTask({}, { retries: 0 }), PATHS, f.deps, DRY);
+  assert.notEqual(outcome, "passed");
+  assert.ok(f.calls.some((c) => c.startsWith("git worktree remove --force /runs/")));
+});
+
+test("dry run: options are checked, and a real run takes none", async () => {
+  for (const options of [
+    { dryRun: true },
+    { dryRun: true, kind: "eval" as const },
+    { dryRun: true, kind: "eval" as const, baseRef: "origin/main" },
+    { kind: "eval" as const },
+    { baseRef: PIN },
+  ]) {
+    const f = flowFake();
+    assert.equal(await runFlow(mkTask(), PATHS, f.deps, options), "error", JSON.stringify(options));
+    assert.equal(f.claudeCalls.length, 0);
+    assert.ok(!pushed(f));
+  }
+});
+
+test("flow run: a real run is unchanged: kind-free records, a branch, a push", async () => {
+  const f = flowFake();
+  assert.equal(await runFlow(mkTask(), PATHS, f.deps), "pr_opened");
+  for (const r of f.logs) assert.equal("kind" in r, false);
+  assert.ok(f.calls.some((c) => c.includes("worktree add -q -b zd/hephaestus/docs-glossary")));
+});
+
+// ---- routing (F3.3) ----
+
+const ROUTE = (over: Record<string, string> = {}) =>
+  JSON.stringify({
+    version: 1,
+    stages: {
+      scope: "claude-opus-5-5",
+      architect: "claude-opus-5-5",
+      develop: "claude-sonnet-5-5",
+      test: "claude-sonnet-5-5",
+      document: "claude-haiku-5-5",
+      diagnose: "claude-opus-5-5",
+      ...over,
+    },
+  });
+
+test("routing: the shipped file is valid and holds the current models", () => {
+  const parsed = parseRouting(ROUTING_TEXT);
+  assert.ok(parsed.ok);
+  assert.deepEqual(parsed.ok && parsed.routing.stages, JSON.parse(ROUTE()).stages);
+  assert.deepEqual([...ROUTED_STAGES].sort(), [
+    "architect",
+    "develop",
+    "diagnose",
+    "document",
+    "scope",
+    "test",
+  ]);
+});
+
+test("routing: a missing stage, a bad model id, a wrong version or an extra stage is refused", () => {
+  assert.equal(parseRouting(ROUTE()).ok, true);
+  const noDevelop = JSON.parse(ROUTE());
+  delete noDevelop.stages.develop;
+  assert.match(
+    String((parseRouting(JSON.stringify(noDevelop)) as { error?: string }).error),
+    /develop/,
+  );
+  for (const bad of ["gpt-4", "claude-", "claude-Opus", "claude opus", "", "claude-x;rm"]) {
+    assert.equal(parseRouting(ROUTE({ test: bad })).ok, false, bad);
+  }
+  assert.equal(parseRouting(ROUTE({ test: 5 as unknown as string })).ok, false);
+  assert.equal(parseRouting(ROUTE().replace('"version":1', '"version":2')).ok, false);
+  assert.equal(parseRouting(ROUTE({ extra: "claude-x" })).ok, false);
+  assert.equal(parseRouting("{ nope").ok, false);
+  assert.equal(parseRouting("[]").ok, false);
+});
+
+test("routing: a missing file is an error when loaded", () => {
+  assert.throws(
+    () => loadRouting("/c", { exists: () => false, readFile: () => "" }),
+    /routing\.json is missing/,
+  );
+  assert.throws(
+    () => loadRouting("/c", { exists: () => true, readFile: () => "{}" }),
+    /routing\.json: expected/,
+  );
+});
+
+test("routing: the flow uses the models of the control copy's routing, not a constant", async () => {
+  const f = flowFake({
+    routing: ROUTE({
+      scope: "claude-model-s",
+      architect: "claude-model-a",
+      develop: "claude-model-d",
+      test: "claude-model-t",
+      document: "claude-model-x",
+    }),
+  });
+  assert.equal(await runFlow(mkTask(), PATHS, f.deps), "pr_opened");
+  const models = f.claudeCalls.map((c) => c.args[c.args.indexOf("--model") + 1]);
+  assert.deepEqual(models, [
+    "claude-model-s",
+    "claude-model-a",
+    "claude-model-d",
+    "claude-model-t",
+    "claude-model-x",
+  ]);
+  assert.deepEqual(
+    f.commits.map((c) => c.env.ZD_MODEL),
+    models,
+  );
+  const stages = f.logs.filter((l) => l.phase === "stage" && l.stage === "develop");
+  assert.equal(stages[0]?.model, "claude-model-d");
+  assert.ok(f.reads.some((p) => p === `${PATHS.control}/prompts/stages/routing.json`));
+});
+
+test("routing: the diagnosis session uses the diagnose model", async () => {
+  const f = flowFake({ missing: ["src/a.ts"], routing: ROUTE({ diagnose: "claude-model-m" }) });
+  await runFlow(mkTask({}, { retries: 1 }), PATHS, f.deps);
+  const diag = f.claudeCalls.find((c) => c.stage === "diagnose");
+  assert.equal(diag?.args[diag.args.indexOf("--model") + 1], "claude-model-m");
+});
+
+test("routing: a missing or invalid file stops the run with error before any session, dry or not", async () => {
+  for (const opts of [
+    { noRouting: true },
+    { routing: ROUTE({ test: "gpt-4" }) },
+    { routing: "{}" },
+  ]) {
+    for (const options of [undefined, DRY]) {
+      const f = flowFake(opts);
+      assert.equal(await runFlow(mkTask(), PATHS, f.deps, options), "error");
+      assert.equal(f.claudeCalls.length, 0);
+      assert.ok(!f.calls.some((c) => c.includes("worktree add")), "no worktree either");
+      assert.match(String(finalOf(f)?.detail), /routing\.json/);
+    }
+  }
 });

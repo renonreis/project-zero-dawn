@@ -77,6 +77,18 @@ export function facts(overrides: Partial<PrFacts> = {}): PrFacts {
   };
 }
 
+// An `eval` status read from the head SHA: success by the bot, unless overridden.
+export function evalStatus(
+  over: { state?: string; creator?: string | undefined } = {},
+): NonNullable<PrFacts["evalStatus"]> {
+  return {
+    read: true,
+    found: true,
+    state: over.state ?? "success",
+    creator: "creator" in over ? over.creator : BOT,
+  };
+}
+
 export type Call = {
   kind: "rest" | "paginate" | "graphql";
   method: string;

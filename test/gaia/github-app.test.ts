@@ -60,6 +60,7 @@ test("bot: the token is limited to one repo and the fewest permissions", async (
   assert.deepEqual(TOKEN_PERMISSIONS, {
     contents: "write",
     pull_requests: "write",
+    statuses: "write",
     metadata: "read",
   });
 });

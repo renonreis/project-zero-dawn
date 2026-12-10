@@ -4,7 +4,7 @@ import { parsePolicy } from "../../src/policy/policy.ts";
 import { YELLOW_AUTO_ENABLED } from "../../src/sobeck/config.ts";
 import { computeVerdict, verdictSummary } from "../../src/sobeck/verdict.ts";
 import { fakeGithubToken } from "../helpers.ts";
-import { BOT, facts, file, HEAD, OLD, OWNER, review } from "./helpers.ts";
+import { BOT, evalStatus, facts, file, HEAD, OLD, OWNER, review } from "./helpers.ts";
 
 test("verdict: a green PR is cleared and labelled", () => {
   const v = computeVerdict(facts());
@@ -84,7 +84,11 @@ test("verdict: yellow at N2 needs a code-owner approval", () => {
   assert.equal(held.lane, "yellow");
   assert.equal(held.cleared, false);
   const cleared = computeVerdict(
-    facts({ files: [file("prompts/x.md")], reviews: [review(OWNER, "APPROVED")] }),
+    facts({
+      files: [file("prompts/x.md")],
+      reviews: [review(OWNER, "APPROVED")],
+      evalStatus: evalStatus(), // prompts/** is an eval-gate path
+    }),
   );
   assert.equal(cleared.cleared, true);
 });
@@ -235,6 +239,7 @@ test("verdict: yellow is held at N2, and at N3 while YELLOW_AUTO_ENABLED is off"
         files: [file("prompts/x.md")],
         levels: levels(2, yellow),
         reviews: [review(OWNER, "APPROVED")],
+        evalStatus: evalStatus(),
       }),
     );
     assert.equal(ok.cleared, true);
