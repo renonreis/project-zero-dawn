@@ -8,27 +8,17 @@ export type StageName = "scope" | "architect" | "develop" | "check" | "test" | "
 export type StageDef = {
   name: StageName;
   function: string; // tracking label; also the Zd-Function of the stage's commit
-  model: string | null; // null: code runs this stage
+  routed: boolean; // true: a model fills this stage; its model id is in prompts/stages/routing.json
   session: boolean; // opens a model session
   prompt: string | null; // prompt file, relative to the control copy
   writes: string[]; // globs; `<task-id>` is replaced by the task id
   plannedOnly: boolean; // only the paths in the architect's plan, inside `writes`
 };
 
-const OPUS = "claude-opus-5-5";
-const SONNET = "claude-sonnet-5-5";
-const HAIKU = "claude-haiku-5-5";
-
-const model = (
-  name: StageName,
-  fn: string,
-  modelId: string,
-  writes: string[],
-  plannedOnly = false,
-): StageDef => ({
+const model = (name: StageName, fn: string, writes: string[], plannedOnly = false): StageDef => ({
   name,
   function: fn,
-  model: modelId,
+  routed: true,
   session: true,
   prompt: `prompts/stages/${name}.md`,
   writes,
@@ -38,7 +28,7 @@ const model = (
 const code = (name: StageName, fn: string): StageDef => ({
   name,
   function: fn,
-  model: null,
+  routed: false,
   session: false,
   prompt: null,
   writes: [],
@@ -46,12 +36,12 @@ const code = (name: StageName, fn: string): StageDef => ({
 });
 
 export const FEATURE_FLOW: readonly StageDef[] = [
-  model("scope", "demeter", OPUS, ["docs/specs/<task-id>.md"]),
-  model("architect", "eleuthia", OPUS, []),
-  model("develop", "hephaestus", SONNET, ["src/**"], true),
+  model("scope", "demeter", ["docs/specs/<task-id>.md"]),
+  model("architect", "eleuthia", []),
+  model("develop", "hephaestus", ["src/**"], true),
   code("check", "hades"),
-  model("test", "artemis", SONNET, ["test/**"]),
-  model("document", "apollo", HAIKU, [
+  model("test", "artemis", ["test/**"]),
+  model("document", "apollo", [
     "README.md",
     "docs/runbook/**",
     "docs/guides/**",
@@ -65,13 +55,11 @@ export const FEATURE_FLOW: readonly StageDef[] = [
 export const DIAGNOSE: {
   name: "diagnose";
   function: "minerva";
-  model: string;
   prompt: string;
   settings: string; // relative to the control copy
 } = {
   name: "diagnose",
   function: "minerva",
-  model: OPUS,
   prompt: "prompts/stages/diagnose.md",
   settings: "src/gaia/diagnose-settings.json",
 };

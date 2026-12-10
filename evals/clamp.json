@@ -1,0 +1,29 @@
+{
+  "id": "eval-clamp",
+  "function": "hephaestus",
+  "flow": "feature",
+  "lane": "green",
+  "spec": "docs/specs/eval-clamp.md",
+  "model": "claude-sonnet-5-5",
+  "goal": "Add `src/evals-sandbox/clamp.ts` exporting `clamp(value: number, min: number, max: number): number`. It returns `min` when value is below min, `max` when value is above max, otherwise value. It throws a RangeError when min is greater than max, and when any argument is NaN. Pure function, no imports.",
+  "effort": "Low. A small, self-contained change; touch only the file named in the goal and its tests.",
+  "doneWhen": [
+    {
+      "label": "check and tests pass",
+      "run": "pnpm check && pnpm test"
+    },
+    {
+      "label": "src/evals-sandbox/clamp.ts exists",
+      "run": "test -f src/evals-sandbox/clamp.ts"
+    }
+  ],
+  "context": [],
+  "caps": {
+    "turns": 40,
+    "wallMinutes": 30,
+    "outputTokens": 150000,
+    "retries": 2,
+    "flowRetries": 4
+  },
+  "pin": "eeb2cec8401383c64fca1394c09a6911f7b2ccb5"
+}

@@ -1,0 +1,550 @@
+// F3.3 eval suite: `node src/gaia/main.ts eval run [--pr <n>] [--update-baseline]`.
+//
+// What comes from where (this is the gate's integrity):
+// - The runner code, `evals/` and `evals/baseline.json` always come from `origin/main`.
+//   The evals are read with `git show origin/main:...`, never from a working copy.
+// - With `--pr n`, only PROMPT_PATHS come from the PR head, copied over a scratch
+//   worktree of `origin/main` made with hooks off. That worktree is the control copy
+//   of every eval run.
+// - Evals run as dry runs of the flow: no push, no PR, no token.
+// - The `eval` status goes on the head SHA that was evaluated, as the bot.
+//
+// Every outside effect goes through `EvalDeps`, so tests run it with fakes.
+
+import type { GithubClient } from "../sobeck/github.ts";
+import type { FlowOptions } from "./flow-run.ts";
+import { type Deps, must, type Outcome, type Paths } from "./run.ts";
+import { type Task, validateTask } from "./task.ts";
+
+// The only paths taken from a PR head.
+export const PR_PATHS = ["prompts", "src/gaia/flow.ts", "src/gaia/schemas.ts"] as const;
+// The part of PR_PATHS that the in-process runner does not run (see `runSuite`).
+const UNEXERCISED = ["src/gaia/flow.ts", "src/gaia/schemas.ts"] as const;
+
+export const EVAL_CONTEXT = "eval";
+export const BASELINE_FILE = "evals/baseline.json";
+export const EVAL_SPEC = "docs/architecture/slice-3.md";
+export const BASELINE_MODEL = "claude-none"; // the commit-msg hook accepts only claude-* values
+export const MAX_RETRY_GROWTH = 1;
+export const MAX_TOKEN_GROWTH = 0.5;
+
+const FULL_SHA = /^[0-9a-f]{40}$/;
+const MAX_DESCRIPTION = 140; // GitHub's limit for a status description
+
+export type EvalTask = { task: Task; pin: string };
+export type Measure = { passed: boolean; retries: number; outputTokens: number };
+export type Baseline = { version: 1; evals: Record<string, Measure> };
+export type EvalResult = Measure & { id: string; outcome: string };
+export type Verdict = "ok" | "regression" | "no-baseline";
+export type Comparison = { id: string; verdict: Verdict; reasons: string[]; result: EvalResult };
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+// One file of `evals/`: a flow task plus `pin`, the commit the eval starts from.
+export function parseEvalTask(
+  text: string,
+): { ok: true; value: EvalTask } | { ok: false; error: string } {
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch (error) {
+    return { ok: false, error: `not JSON: ${String(error)}` };
+  }
+  if (!isRecord(data)) return { ok: false, error: "not an object" };
+  const { pin, ...rest } = data;
+  if (typeof pin !== "string" || !FULL_SHA.test(pin)) {
+    return { ok: false, error: "pin: a full 40-character commit sha" };
+  }
+  const checked = validateTask(rest);
+  if (!checked.ok) return { ok: false, error: checked.errors.join("; ") };
+  if (checked.task.flow !== "feature") return { ok: false, error: 'flow: "feature" is required' };
+  return { ok: true, value: { task: checked.task, pin } };
+}
+
+export function parseBaseline(
+  text: string,
+): { ok: true; value: Baseline } | { ok: false; error: string } {
+  try {
+    const data: unknown = JSON.parse(text);
+    if (!isRecord(data) || data.version !== 1 || !isRecord(data.evals)) {
+      return { ok: false, error: 'expected { "version": 1, "evals": { ... } }' };
+    }
+    const evals: Record<string, Measure> = {};
+    for (const [id, m] of Object.entries(data.evals)) {
+      if (
+        !isRecord(m) ||
+        typeof m.passed !== "boolean" ||
+        !Number.isInteger(m.retries) ||
+        (m.retries as number) < 0 ||
+        typeof m.outputTokens !== "number" ||
+        !(m.outputTokens >= 0)
+      ) {
+        return { ok: false, error: `entry "${id}": passed, retries and outputTokens are required` };
+      }
+      evals[id] = {
+        passed: m.passed,
+        retries: m.retries as number,
+        outputTokens: m.outputTokens,
+      };
+    }
+    return { ok: true, value: { version: 1, evals } };
+  } catch (error) {
+    return { ok: false, error: String(error) };
+  }
+}
+
+// Compares one result with its baseline entry. No entry fails closed as `no-baseline`.
+export function compareEval(base: Measure | undefined, result: EvalResult): Comparison {
+  const make = (verdict: Verdict, reasons: string[]): Comparison => ({
+    id: result.id,
+    verdict,
+    reasons,
+    result,
+  });
+  if (base === undefined) return make("no-baseline", ["no baseline entry"]);
+  const reasons: string[] = [];
+  if (base.passed && !result.passed) reasons.push("passed in the baseline, fails now");
+  if (result.retries > base.retries + MAX_RETRY_GROWTH) {
+    reasons.push(
+      `retries ${base.retries} -> ${result.retries} (more than ${MAX_RETRY_GROWTH} more)`,
+    );
+  }
+  if (result.outputTokens > base.outputTokens * (1 + MAX_TOKEN_GROWTH)) {
+    reasons.push(
+      `output tokens ${base.outputTokens} -> ${result.outputTokens} (more than ${MAX_TOKEN_GROWTH * 100}% more)`,
+    );
+  }
+  return make(reasons.length > 0 ? "regression" : "ok", reasons);
+}
+
+// The status of the whole suite: success only with no regression and no `no-baseline`.
+export function suiteState(comparisons: readonly Comparison[]): "success" | "failure" {
+  return comparisons.length > 0 && comparisons.every((c) => c.verdict === "ok")
+    ? "success"
+    : "failure";
+}
+
+export function describe(comparisons: readonly Comparison[], note = ""): string {
+  const count = (v: Verdict) => comparisons.filter((c) => c.verdict === v).length;
+  const text =
+    count("ok") === comparisons.length && comparisons.length > 0
+      ? `eval: ${comparisons.length} of ${comparisons.length} ok, no regression${note}`
+      : `eval: ${count("regression")} regression, ${count("no-baseline")} no-baseline, ${count("ok")} ok${note}`;
+  return text.length > MAX_DESCRIPTION ? `${text.slice(0, MAX_DESCRIPTION - 1)}…` : text;
+}
+
+export type EvalDeps = {
+  flow: Deps; // exec, claude, files, log and now, for the flow
+  runFlow: (task: Task, paths: Paths, deps: Deps, options: FlowOptions) => Promise<Outcome>;
+  // The bot's GitHub client and git environment, with a token that `revoke` removes.
+  github: () => Promise<{
+    client: GithubClient;
+    env: NodeJS.ProcessEnv;
+    revoke: () => Promise<void>;
+  }>;
+  mkTmp: () => string;
+  rmTmp: (path: string) => void;
+  reportsDir: string;
+};
+
+export type EvalOptions = { repo: string; pr?: number; updateBaseline: boolean };
+
+export type EvalOutcome = {
+  head?: string;
+  comparisons: Comparison[];
+  state: "success" | "failure";
+  statusPosted: boolean;
+  baselinePr?: string;
+  report?: string;
+  errors: string[];
+};
+
+const dateOf = (deps: EvalDeps) => deps.flow.now().toISOString().slice(0, 10);
+
+// Reads `evals/*.json` (but the baseline) and the baseline, both from origin/main.
+function readSuite(deps: EvalDeps, repoRoot: string): { evals: EvalTask[]; baseline: Baseline } {
+  const { exec } = deps.flow;
+  const listing = must(
+    exec("git", ["ls-tree", "--name-only", "origin/main", "evals/"], { cwd: repoRoot }),
+    "git ls-tree",
+  );
+  const names = listing
+    .split("\n")
+    .filter((p) => /^evals\/[^/]+\.json$/.test(p) && p !== BASELINE_FILE)
+    .sort();
+  if (names.length === 0) throw new Error("origin/main has no evals");
+  const evals: EvalTask[] = [];
+  for (const name of names) {
+    const text = must(
+      exec("git", ["show", `origin/main:${name}`], { cwd: repoRoot }),
+      `git show ${name}`,
+    );
+    const parsed = parseEvalTask(text);
+    if (!parsed.ok) throw new Error(`${name}: ${parsed.error}`);
+    if (evals.some((e) => e.task.id === parsed.value.task.id)) {
+      throw new Error(`${name}: duplicate eval id ${parsed.value.task.id}`);
+    }
+    evals.push(parsed.value);
+  }
+  const baseText = must(
+    exec("git", ["show", `origin/main:${BASELINE_FILE}`], { cwd: repoRoot }),
+    `git show ${BASELINE_FILE}`,
+  );
+  const baseline = parseBaseline(baseText);
+  if (!baseline.ok) throw new Error(`${BASELINE_FILE}: ${baseline.error}`);
+  return { evals, baseline: baseline.value };
+}
+
+// The head SHA of the PR, from the API, with the objects fetched and checked against it.
+async function fetchPrHead(
+  deps: EvalDeps,
+  repo: string,
+  repoRoot: string,
+  pr: number,
+): Promise<string> {
+  const gh = await deps.github();
+  let head: string;
+  try {
+    const pull = await gh.client.rest<{ state?: string; head?: { sha?: string } }>(
+      "GET",
+      `/repos/${repo}/pulls/${pr}`,
+    );
+    head = String(pull?.head?.sha ?? "");
+    if (pull?.state !== "open") throw new Error(`PR #${pr} is not open`);
+  } finally {
+    await gh.revoke();
+  }
+  if (!FULL_SHA.test(head)) throw new Error(`PR #${pr} has no usable head sha`);
+  const { exec } = deps.flow;
+  must(
+    exec("git", ["fetch", "-q", "origin", `pull/${pr}/head`], { cwd: repoRoot }),
+    "git fetch pr",
+  );
+  const fetched = must(
+    exec("git", ["rev-parse", "FETCH_HEAD"], { cwd: repoRoot }),
+    "rev-parse",
+  ).trim();
+  // The head moved between the API and the fetch: evaluate nothing, so the status can
+  // never describe a commit that was not run.
+  if (fetched !== head) throw new Error(`PR #${pr} moved while it was read; run again`);
+  return head;
+}
+
+// A scratch worktree of origin/main with hooks off; with `sha`, the PR's PR_PATHS on top.
+function buildCandidate(deps: EvalDeps, repoRoot: string, dir: string, sha?: string): void {
+  const { exec } = deps.flow;
+  const off = ["-c", "core.hooksPath=/dev/null"];
+  must(
+    exec("git", [...off, "worktree", "add", "-q", "--detach", dir, "origin/main"], {
+      cwd: repoRoot,
+    }),
+    "candidate worktree",
+  );
+  if (sha === undefined) return;
+  // Files the PR deleted must go too, so each path is cleared before it is copied.
+  must(
+    exec("git", [...off, "rm", "-r", "-q", "-f", "--ignore-unmatch", "--", ...PR_PATHS], {
+      cwd: dir,
+    }),
+    "candidate clear",
+  );
+  must(
+    exec("git", [...off, "checkout", sha, "--", ...PR_PATHS], { cwd: dir }),
+    "candidate checkout",
+  );
+}
+
+async function runOne(
+  deps: EvalDeps,
+  paths: Paths,
+  candidate: string,
+  entry: EvalTask,
+): Promise<EvalResult> {
+  const records: Record<string, unknown>[] = [];
+  const flowDeps: Deps = {
+    ...deps.flow,
+    appendLog: (record) => {
+      records.push(record as Record<string, unknown>);
+      deps.flow.appendLog(record);
+    },
+    // A dry run mints no token; if the flow ever asks, the run fails.
+    botEnv: async () => {
+      throw new Error("an eval run may not mint a bot token");
+    },
+  };
+  let outcome = "error";
+  try {
+    outcome = await deps.runFlow(entry.task, { ...paths, control: candidate }, flowDeps, {
+      dryRun: true,
+      baseRef: entry.pin,
+      kind: "eval",
+    });
+  } catch (error) {
+    deps.flow.log(
+      `eval ${entry.task.id}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  const final = records.find((r) => r.phase === "final");
+  const tokens = isRecord(final?.tokens) ? final.tokens : {};
+  return {
+    id: entry.task.id,
+    outcome,
+    // Only a real pass counts, and only when the run left a final record to measure.
+    passed: outcome === "passed" && final !== undefined,
+    retries: Number.isInteger(final?.retries) ? (final?.retries as number) : 0,
+    outputTokens: typeof tokens.output === "number" ? tokens.output : 0,
+  };
+}
+
+export function renderReport(
+  date: string,
+  subject: string,
+  comparisons: readonly Comparison[],
+  state: string,
+  notes: string[],
+): string {
+  return [
+    `# Eval report ${date}`,
+    "",
+    `Subject: ${subject}`,
+    `Status: ${state}`,
+    ...notes.map((n) => `Note: ${n}`),
+    "",
+    "| Eval | Result | Verdict | Retries | Output tokens | Why |",
+    "| --- | --- | --- | --- | --- | --- |",
+    ...comparisons.map(
+      (c) =>
+        `| ${c.id} | ${c.result.passed ? "pass" : `fail (${c.result.outcome})`} | ${c.verdict} | ${c.result.retries} | ${c.result.outputTokens} | ${c.reasons.join("; ") || "-"} |`,
+    ),
+    "",
+  ].join("\n");
+}
+
+export function baselineOf(results: readonly EvalResult[]): Baseline {
+  return {
+    version: 1,
+    evals: Object.fromEntries(
+      results.map((r) => [
+        r.id,
+        { passed: r.passed, retries: r.retries, outputTokens: r.outputTokens },
+      ]),
+    ),
+  };
+}
+
+export function baselinePrBody(date: string, results: readonly EvalResult[], head: string): string {
+  const passed = results.filter((r) => r.passed).length;
+  return [
+    "> **TL;DR (pt-br)**",
+    `> - **O que é:** nova baseline do eval suite, rodada contra a main (${head.slice(0, 7)}) em ${date}.`,
+    `> - **Resultado:** ${passed} de ${results.length} evals passaram.`,
+    "> - **Decisão:** só o engenheiro aprova; a baseline vale apenas depois do merge.",
+    "",
+    "## Baseline",
+    "",
+    "| Eval | Pass | Retries | Output tokens |",
+    "| --- | --- | --- | --- |",
+    ...results.map(
+      (r) =>
+        `| ${r.id} | ${r.passed ? "yes" : `no (${r.outcome})`} | ${r.retries} | ${r.outputTokens} |`,
+    ),
+    "",
+    `Generated by \`node src/gaia/main.ts eval run --update-baseline\` from ${EVAL_SPEC}.`,
+  ].join("\n");
+}
+
+// A red PR as artemis that replaces evals/baseline.json. Never writes main directly.
+async function openBaselinePr(
+  deps: EvalDeps,
+  repoRoot: string,
+  hooksDir: string,
+  results: readonly EvalResult[],
+  head: string,
+): Promise<string> {
+  const { exec } = deps.flow;
+  const date = dateOf(deps);
+  const branch = `zd/artemis/eval-baseline-${date}`;
+  const tmp = deps.mkTmp();
+  const worktree = `${tmp}/wt`;
+  const gh = await deps.github();
+  let added = false;
+  try {
+    must(
+      exec("git", ["fetch", "-q", "origin", "main"], { cwd: repoRoot, env: gh.env }),
+      "git fetch",
+    );
+    must(
+      exec("git", ["worktree", "add", "-q", "-b", branch, worktree, "origin/main"], {
+        cwd: repoRoot,
+      }),
+      "git worktree add",
+    );
+    added = true;
+    deps.flow.writeFile(
+      `${worktree}/${BASELINE_FILE}`,
+      `${JSON.stringify(baselineOf(results), null, 2)}\n`,
+    );
+    must(exec("git", ["add", BASELINE_FILE], { cwd: worktree }), "git add");
+    const env = {
+      ...gh.env,
+      ZD_FUNCTION: "artemis",
+      ZD_RUN_ID: `eval-baseline-${date}`,
+      ZD_SPEC: EVAL_SPEC,
+      ZD_TASK_LANE: "red",
+      ZD_MODEL: BASELINE_MODEL,
+    };
+    const hooks = `core.hooksPath=${hooksDir}/githooks`;
+    must(
+      exec("git", ["-c", hooks, "commit", "-q", "-m", `test(evals): baseline of ${date}`], {
+        cwd: worktree,
+        env,
+      }),
+      "git commit",
+    );
+    must(
+      exec("git", ["-c", hooks, "push", "-q", "-u", "origin", branch], { cwd: worktree, env }),
+      "git push",
+    );
+    const url = must(
+      exec(
+        "gh",
+        [
+          "pr",
+          "create",
+          "--base",
+          "main",
+          "--head",
+          branch,
+          "--title",
+          `ARTEMIS: eval baseline ${date}`,
+          "--label",
+          "lane:red",
+          "--label",
+          "zd:artemis",
+          "--body",
+          baselinePrBody(date, results, head),
+        ],
+        { cwd: worktree, env },
+      ),
+      "gh pr create",
+    )
+      .trim()
+      .split("\n")
+      .pop();
+    return url ?? "";
+  } finally {
+    await gh.revoke();
+    if (added) exec("git", ["worktree", "remove", "--force", worktree], { cwd: repoRoot });
+    exec("git", ["branch", "-D", branch], { cwd: repoRoot });
+    deps.rmTmp(tmp);
+  }
+}
+
+async function postStatus(
+  deps: EvalDeps,
+  repo: string,
+  sha: string,
+  state: "success" | "failure",
+  description: string,
+): Promise<void> {
+  const gh = await deps.github();
+  try {
+    await gh.client.rest("POST", `/repos/${repo}/statuses/${sha}`, {
+      state,
+      context: EVAL_CONTEXT,
+      description: description.slice(0, MAX_DESCRIPTION),
+    });
+  } finally {
+    await gh.revoke();
+  }
+}
+
+export async function runEval(
+  options: EvalOptions,
+  paths: Paths,
+  deps: EvalDeps,
+): Promise<EvalOutcome> {
+  const { exec } = deps.flow;
+  const out: EvalOutcome = { comparisons: [], state: "failure", statusPosted: false, errors: [] };
+  if (options.pr !== undefined && options.updateBaseline) {
+    out.errors.push(
+      "--pr and --update-baseline do not go together: a baseline is made from main only",
+    );
+    return out;
+  }
+  if (options.pr !== undefined && !(Number.isInteger(options.pr) && options.pr > 0)) {
+    out.errors.push("--pr needs a PR number");
+    return out;
+  }
+  const tmp = deps.mkTmp();
+  const candidate = `${tmp}/candidate`;
+  let built = false;
+  try {
+    try {
+      must(exec("git", ["fetch", "-q", "origin"], { cwd: paths.repo }), "git fetch");
+      if (options.pr !== undefined)
+        out.head = await fetchPrHead(deps, options.repo, paths.repo, options.pr);
+      const mainSha = must(
+        exec("git", ["rev-parse", "origin/main"], { cwd: paths.repo }),
+        "rev-parse",
+      ).trim();
+      buildCandidate(deps, paths.repo, candidate, out.head);
+      built = true;
+      const { evals, baseline } = readSuite(deps, paths.repo);
+
+      const results: EvalResult[] = [];
+      for (const entry of evals) {
+        deps.flow.log(`eval ${entry.task.id}: start (pin ${entry.pin.slice(0, 7)})`);
+        results.push(await runOne(deps, paths, candidate, entry));
+      }
+      out.comparisons = results.map((r) => compareEval(baseline.evals[r.id], r));
+      out.state = suiteState(out.comparisons);
+
+      // The in-process runner uses main's flow-run, flow and schemas. Only the prompts
+      // (and the other control files) of the candidate take effect, and the status says so.
+      let note = "";
+      if (out.head !== undefined) {
+        const changed = must(
+          exec("git", ["diff", "--name-only", "origin/main", out.head, "--", ...UNEXERCISED], {
+            cwd: paths.repo,
+          }),
+          "git diff",
+        ).trim();
+        if (changed !== "") note = "; flow.ts/schemas.ts changes not exercised";
+      }
+      const subject = out.head ? `PR #${options.pr} @ ${out.head}` : `main @ ${mainSha}`;
+      const date = dateOf(deps);
+      const file = `${deps.reportsDir}/eval-${date}.md`;
+      deps.flow.writeFile(
+        file,
+        renderReport(date, subject, out.comparisons, out.state, note === "" ? [] : [note.slice(2)]),
+      );
+      out.report = file;
+
+      if (out.head !== undefined && options.pr !== undefined) {
+        await postStatus(deps, options.repo, out.head, out.state, describe(out.comparisons, note));
+        out.statusPosted = true;
+      }
+      if (options.updateBaseline) {
+        out.baselinePr = await openBaselinePr(deps, paths.repo, candidate, results, mainSha);
+      }
+    } catch (error) {
+      out.errors.push(error instanceof Error ? error.message : String(error));
+      out.state = "failure";
+      // Fail closed on the PR: an old success on this head must not stand for a run that broke.
+      if (out.head !== undefined && !out.statusPosted) {
+        try {
+          await postStatus(deps, options.repo, out.head, "failure", "eval: the runner failed");
+          out.statusPosted = true;
+        } catch (inner) {
+          out.errors.push(`could not post the failure status: ${String(inner)}`);
+        }
+      }
+    }
+  } finally {
+    if (built) exec("git", ["worktree", "remove", "--force", candidate], { cwd: paths.repo });
+    deps.rmTmp(tmp);
+  }
+  return out;
+}

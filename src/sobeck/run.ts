@@ -14,6 +14,7 @@ import {
 } from "./config.ts";
 import { type EffectiveLevels, failedLevels, resolveLevels } from "./demotion.ts";
 import { readDemotions } from "./demotion-read.ts";
+import { evalGateRequired, readEvalStatus } from "./eval-gate.ts";
 import type { GhFile } from "./files.ts";
 import { type GithubClient, GithubError } from "./github.ts";
 import { isTestFile, selectSpec, type ThreadFacts } from "./thread.ts";
@@ -264,6 +265,11 @@ async function evaluate(
     pull.head.sha,
     pull.base?.sha ?? pull.base?.ref ?? "",
   );
+  // Fetched here, so computeVerdict stays pure. Only a PR that touches an evalGate path
+  // reads the statuses; a read that fails is a hold, not an error.
+  const evalStatus = evalGateRequired(input.policy, files, pull.changed_files)
+    ? await readEvalStatus(client, repo, pull.head.sha)
+    : undefined;
   const verdict = computeVerdict({
     number: pull.number,
     headSha: pull.head.sha,
@@ -283,6 +289,7 @@ async function evaluate(
     headRepo: pull.head.repo?.full_name ?? "",
     repo,
     levels,
+    evalStatus,
   });
   return { pull, verdict };
 }

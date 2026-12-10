@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "stages": {
+    "scope": "claude-opus-5-5",
+    "architect": "claude-opus-5-5",
+    "develop": "claude-sonnet-5-5",
+    "test": "claude-sonnet-5-5",
+    "document": "claude-haiku-5-5",
+    "diagnose": "claude-opus-5-5"
+  }
+}
