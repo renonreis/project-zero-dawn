@@ -1,0 +1,192 @@
+// F3.1: metrics from the run logs and from GitHub. `computeMetrics` is pure; the
+// reader that fetches the facts is in read.ts. Records of evals are never counted.
+
+import {
+  type FinalRecord,
+  type IncidentRead,
+  isAgentPr,
+  laneOf,
+  type PrFact,
+  parsePrUrl,
+  REPORT_LANES,
+  type ReportLane,
+  toFinal,
+} from "./facts.ts";
+
+const DAY_MS = 86_400_000;
+
+export type MetricsRow = {
+  repo: string;
+  lane: ReportLane;
+  agentPrsMerged: number;
+  runs: number; // final records in the window
+  firstPassRate: number | null; // final records with a PR and no retries / final records with a PR
+  meanRetries: number | null;
+  reverts: number | null; // null: the incidents could not be read
+  escapes: number | null;
+  outputTokensPerMergedPr: number | null; // all output tokens of the lane / merged agent PRs
+  estimatedQuota: { outputTokens: number; usageLimitStops: number };
+};
+
+export type Metrics = {
+  generatedAt: string;
+  days: number;
+  since: string;
+  rows: MetricsRow[];
+  unknownLanePrs: { repo: string; number: number }[];
+  escapesLabelled: number | null;
+  incidentsError: string | undefined;
+};
+
+const ratio = (num: number, den: number): number | null => (den === 0 ? null : num / den);
+
+export function computeMetrics(
+  records: unknown[],
+  prs: PrFact[],
+  incidents: IncidentRead,
+  now: Date,
+  days: number,
+  options: { repo?: string } = {},
+): Metrics {
+  const since = new Date(now.getTime() - days * DAY_MS);
+  const inWindow = (iso: string | undefined) => {
+    const t = Date.parse(iso ?? "");
+    return !Number.isNaN(t) && t >= since.getTime() && t <= now.getTime();
+  };
+  const defaultRepo = (options.repo ?? "unknown").toLowerCase();
+
+  const byKey = new Map(prs.map((p) => [`${p.repo}#${p.number}`, p]));
+  const agent = prs.filter((p) => isAgentPr(p) && inWindow(p.mergedAt));
+
+  type Bucket = {
+    prs: number;
+    finals: FinalRecord[];
+    reverts: number;
+    escapes: number;
+  };
+  const buckets = new Map<string, Bucket>();
+  const bucket = (repo: string, lane: ReportLane): Bucket => {
+    const key = `${repo}\0${lane}`;
+    let b = buckets.get(key);
+    if (!b) {
+      b = { prs: 0, finals: [], reverts: 0, escapes: 0 };
+      buckets.set(key, b);
+    }
+    return b;
+  };
+
+  for (const pr of agent) bucket(pr.repo, laneOf(pr)).prs++;
+
+  for (const raw of records) {
+    const record = toFinal(raw);
+    if (!record || !inWindow(record.startedAt)) continue;
+    const ref = parsePrUrl(record.pr);
+    const matched = ref ? byKey.get(`${ref.repo}#${ref.number}`) : undefined;
+    const lane: ReportLane = matched
+      ? laneOf(matched)
+      : record.lane === "green" || record.lane === "yellow" || record.lane === "red"
+        ? record.lane
+        : "unknown";
+    bucket(ref?.repo ?? defaultRepo, lane).finals.push(record);
+  }
+
+  if (incidents.ok) {
+    for (const i of incidents.incidents) {
+      const b = bucket(defaultRepo, i.lane);
+      if (i.kind === "revert") b.reverts++;
+      else b.escapes++;
+    }
+  }
+
+  const rows: MetricsRow[] = [];
+  for (const [key, b] of buckets) {
+    const [repo = "", lane = "unknown"] = key.split("\0");
+    const withPr = b.finals.filter((r) => r.pr !== undefined);
+    const retried = b.finals.filter((r) => r.retries !== undefined);
+    const outputTokens = b.finals.reduce((sum, r) => sum + r.outputTokens, 0);
+    rows.push({
+      repo,
+      lane: lane as ReportLane,
+      agentPrsMerged: b.prs,
+      runs: b.finals.length,
+      firstPassRate: ratio(withPr.filter((r) => r.retries === 0).length, withPr.length),
+      meanRetries: ratio(
+        retried.reduce((sum, r) => sum + (r.retries ?? 0), 0),
+        retried.length,
+      ),
+      reverts: incidents.ok ? b.reverts : null,
+      escapes: incidents.ok ? b.escapes : null,
+      outputTokensPerMergedPr: ratio(outputTokens, b.prs),
+      estimatedQuota: {
+        outputTokens,
+        usageLimitStops: b.finals.filter((r) => r.outcome === "usage_limit").length,
+      },
+    });
+  }
+  rows.sort(
+    (a, b) =>
+      a.repo.localeCompare(b.repo) || REPORT_LANES.indexOf(a.lane) - REPORT_LANES.indexOf(b.lane),
+  );
+
+  return {
+    generatedAt: now.toISOString(),
+    days,
+    since: since.toISOString(),
+    rows,
+    unknownLanePrs: agent
+      .filter((p) => laneOf(p) === "unknown")
+      .map((p) => ({ repo: p.repo, number: p.number })),
+    escapesLabelled: incidents.ok
+      ? incidents.incidents.filter((i) => i.kind === "escape").length
+      : null,
+    incidentsError: incidents.ok ? undefined : incidents.reasons.join("; "),
+  };
+}
+
+const cell = (v: number | null, digits = 2) =>
+  v === null ? "n/a" : String(Number(v.toFixed(digits)));
+const percent = (v: number | null) => (v === null ? "n/a" : `${Math.round(v * 100)}%`);
+
+export function renderMarkdown(m: Metrics): string {
+  const lines = [
+    `# Metrics, last ${m.days} days`,
+    "",
+    `Generated ${m.generatedAt}. Window starts ${m.since}.`,
+    "",
+  ];
+  if (m.rows.length === 0) lines.push("No runs or agent PRs in this window.", "");
+  else {
+    lines.push(
+      "| Repo | Lane | Agent PRs merged | Runs | First-pass | Mean retries | Reverts | Escapes | Output tokens per merged PR | Output tokens | Usage-limit stops |",
+      "|------|------|------------------|------|------------|--------------|---------|---------|-----------------------------|---------------|-------------------|",
+    );
+    for (const r of m.rows) {
+      lines.push(
+        `| ${r.repo} | ${r.lane} | ${r.agentPrsMerged} | ${r.runs} | ${percent(r.firstPassRate)} | ${cell(r.meanRetries)} | ${cell(r.reverts, 0)} | ${cell(r.escapes, 0)} | ${cell(r.outputTokensPerMergedPr, 0)} | ${r.estimatedQuota.outputTokens} | ${r.estimatedQuota.usageLimitStops} |`,
+      );
+    }
+    lines.push("");
+  }
+  lines.push(
+    "The quota figure is an estimate: the Pro plan exposes no quota number, so it is the total output tokens plus the count of usage-limit stops.",
+    "",
+  );
+  if (m.unknownLanePrs.length > 0) {
+    lines.push(
+      `Agent PRs with no SOBECK verdict lane (listed as unknown): ${m.unknownLanePrs.map((p) => `${p.repo}#${p.number}`).join(", ")}.`,
+      "",
+    );
+  }
+  if (m.incidentsError !== undefined) {
+    lines.push(`Reverts and escapes could not be read: ${m.incidentsError}`, "");
+  } else {
+    lines.push("Reverts and escapes are those since the last change to `policy/levels.json`.", "");
+    if (m.escapesLabelled === 0) {
+      lines.push(
+        `no escapes labelled in ${m.days} days. This is not proof that nothing escaped.`,
+        "",
+      );
+    }
+  }
+  return lines.join("\n");
+}

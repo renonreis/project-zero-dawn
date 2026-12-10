@@ -146,6 +146,9 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
   const deleted = new Set<string>(); // planned paths that develop removed
   const testFiles = new Set<string>(); // every file the test stage wrote
   let failedStage: StageName | undefined; // the stage that ran out of retries (F2.5)
+  // The stage whose gate failed (check, test, document), as opposed to the stage the edge
+  // sends the run back to. Blame goes here: a failed final gate is the document stage's.
+  let failedGate: StageName | undefined;
   const errorLog: string[] = []; // every stage error of the run, oldest first
   const stageRecords: string[] = []; // the run's stage records, as JSON lines
   let diagnosis: Diagnosis | undefined;
@@ -570,7 +573,8 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
   };
 
   const diagnosisPrompt = (): string => {
-    const failing = failedStage ? stageDef(failedStage) : undefined;
+    const blamed = failedGate ?? failedStage;
+    const failing = blamed ? stageDef(blamed) : undefined;
     const failingPrompt =
       failing?.prompt && deps.exists(`${paths.control}/${failing.prompt}`)
         ? deps.readFile(`${paths.control}/${failing.prompt}`)
@@ -591,7 +595,7 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
       `Lane: ${task.lane}`,
       "",
       "## Failing stage",
-      `Name: ${failedStage ?? "unknown"}`,
+      `Name: ${blamed ?? "unknown"}`,
       "Prompt file:",
       failingPrompt,
       "",
@@ -718,7 +722,7 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
       "",
       `Run: ${runId}`,
       `Task: ${task.id}`,
-      `Failing stage: ${failedStage ?? "unknown"}`,
+      `Failing stage: ${failedGate ?? failedStage ?? "unknown"}`,
       "Route: engineer",
       ...(why ? [`Routing failure: ${why}`] : []),
       `Run detail: ${detail}`,
@@ -819,6 +823,7 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
       };
       let result: StageResult = "pass";
       let failure = "";
+      failedGate = undefined; // a gate failure from an earlier visit is not this one's
       try {
         if (def.name === "check") {
           failure = sandboxFailure("pnpm check") ?? "";
@@ -840,6 +845,7 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
         }
         if (failure) visit.errors.push(failure);
         visit.outcome = result === "pass" ? "passed" : "failed";
+        if (result !== "pass") failedGate = def.name;
       } finally {
         const errors = visit.errors.map((e) => compressOutput(e, 40, 2000));
         for (const e of errors) errorLog.push(`[${def.name}] ${e}`);
@@ -855,6 +861,9 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
           retries: s.retries,
           filesWritten: visit.files,
           outcome: visit.outcome,
+          ...(result !== "pass"
+            ? { failedGate: def.name, retryStage: nextStage(def.name, result) }
+            : {}),
           errors,
         };
         stageRecords.push(JSON.stringify(record));
@@ -910,6 +919,8 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
       hookDenials: readDenials(paths, deps, runId),
       outcome,
       detail,
+      ...(failedGate ? { failedGate } : {}),
+      ...(failedStage ? { failedStage } : {}),
       ...(diagnosis ? { diagnosis } : {}),
       pr,
       worktree,
