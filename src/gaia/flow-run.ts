@@ -5,6 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { compressOutput } from "../hooks/decide.ts";
 import { laneOfDiff } from "../policy/lane.ts";
+import { loadOwnershipFile, ownsPath } from "../policy/ownership.ts";
 import { loadPolicyFile } from "../policy/policy.ts";
 import { addedLinesByFile, parseNameStatus, withAddedLines } from "./diff.ts";
 import {
@@ -360,6 +361,17 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
       if (!parsed.ok) errors.push(...parsed.errors.map((e) => `final message: ${e}`));
       visit.files = entries.flatMap((e) => (e.previousPath ? [e.previousPath, e.path] : [e.path]));
       const bad = visit.files.filter((f) => !writeAllowed(def, task.id, f, plan?.files ?? []));
+      // Ownership is a second gate on top of the stage's own rule: both must pass. It is
+      // read from the control copy on every check, and an unreadable map denies every write.
+      const ownership = loadOwnershipFile(`${paths.control}/policy/ownership.json`);
+      const unowned = visit.files.filter((f) => !ownsPath(ownership, def.function, f));
+      if (unowned.length > 0) {
+        errors.push(
+          ownership.ok
+            ? `these paths are outside the files ${def.function} owns; revert them: ${unowned.slice(0, 10).join(", ")}`
+            : `no write is allowed (${ownership.reason}); revert: ${unowned.slice(0, 10).join(", ")}`,
+        );
+      }
       // A symlink inside an allowed folder could point anywhere, so stages write none.
       const raw = must(
         exec("git", ["diff", "--cached", "--raw", "-z", "HEAD"], { cwd: worktree }),
@@ -611,7 +623,8 @@ export function symlinksIn(raw: string): string[] {
     const fields = meta.replace(/^:/, "").split(" ");
     const newMode = fields[1];
     const status = fields[4] ?? "";
-    const path = status.startsWith("R") || status.startsWith("C") ? (i++, parts[i++]) : parts[i++];
+    if (status.startsWith("R") || status.startsWith("C")) i++; // skip the old path
+    const path = parts[i++];
     if (newMode === "120000" && path) links.push(path);
   }
   return links;

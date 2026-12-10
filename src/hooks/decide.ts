@@ -9,6 +9,7 @@
 import { homedir } from "node:os";
 import { isAbsolute, relative, resolve } from "node:path";
 import { laneOfFile } from "../policy/lane.ts";
+import { type OwnershipLoad, ownsPath } from "../policy/ownership.ts";
 import { LANES_BY_RISK, type Lane, type PolicyLoad } from "../policy/policy.ts";
 
 export type Env = Record<string, string | undefined>;
@@ -92,6 +93,7 @@ function addedText(tool: string, input: Record<string, unknown>): string[] {
 export type PreContext = {
   env: Env;
   policy: PolicyLoad;
+  ownership: OwnershipLoad; // policy/ownership.json, loaded next to this code
   root: string; // the worktree (GAIA) or project dir (interactive), already resolved
   realpath: (path: string) => string; // resolves symlinks; returns the input if missing
   home?: string;
@@ -127,6 +129,12 @@ export function decidePreToolUse(input: HookInput, ctx: PreContext): Decision {
     const rel = relative(ctx.root, absolute(target));
     if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
       return deny(`${target} is outside the worktree`);
+    }
+    // Flow stages set ZD_FUNCTION. A set value that owns nothing (even "") denies.
+    const fn = ctx.env.ZD_FUNCTION;
+    if (fn !== undefined && !ownsPath(ctx.ownership, fn, rel.replaceAll("\\", "/"))) {
+      const why = ctx.ownership.ok ? `${fn} does not own it` : ctx.ownership.reason;
+      return deny(`${rel} is outside the files owned by "${fn}": ${why}`);
     }
     const result = laneOfFile(ctx.policy, rel, addedText(tool, toolInput));
     if (rank(result.lane) > rank(taskLane)) {

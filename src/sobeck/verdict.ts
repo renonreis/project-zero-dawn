@@ -1,5 +1,7 @@
 import { laneOfDiff } from "../policy/lane.ts";
+import type { OwnershipLoad } from "../policy/ownership.ts";
 import { LANES_BY_RISK, type Lane, type PolicyLoad } from "../policy/policy.ts";
+import { type CommitFacts, checkCommits } from "./commits.ts";
 import { BRANCH_PATTERN, MAX_FILES, YELLOW_AUTO_LEVEL, YELLOW_LEVEL } from "./config.ts";
 import { type GhFile, mapFile } from "./files.ts";
 
@@ -18,6 +20,8 @@ export type PrFacts = {
   files: GhFile[];
   changedFiles: number;
   reviews: GhReview[];
+  commits: CommitFacts[];
+  ownership: OwnershipLoad;
   codeOwners: string[];
   botLogin: string;
   policy: PolicyLoad;
@@ -108,6 +112,11 @@ function judge(facts: PrFacts): Verdict {
     raise("red");
     reasons.push(facts.policy.reason);
   }
+
+  const found = checkCommits(facts.commits, facts);
+  if (found.red) raise("red");
+  reasons.push(...found.reasons);
+  perFile.push(...found.perFile);
 
   const fn = BRANCH_PATTERN.exec(facts.headBranch)?.[1];
   if (facts.author.toLowerCase() === facts.botLogin.toLowerCase() && fn === undefined) {

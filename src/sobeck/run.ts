@@ -1,6 +1,8 @@
+import type { OwnershipLoad } from "../policy/ownership.ts";
 import type { PolicyLoad } from "../policy/policy.ts";
 import { parseCodeOwners } from "./codeowners.ts";
-import { BOT_LOGIN, CHECK_NAME } from "./config.ts";
+import type { CommitFacts, CommitFile } from "./commits.ts";
+import { BOT_LOGIN, CHECK_NAME, MAX_COMMITS } from "./config.ts";
 import type { GhFile } from "./files.ts";
 import type { GithubClient } from "./github.ts";
 import { computeVerdict, type GhReview, verdictSummary, verdictTitle } from "./verdict.ts";
@@ -11,6 +13,7 @@ export type RunInput = {
   eventName: string;
   payload: unknown;
   policy: PolicyLoad; // from the checked-out base branch
+  ownership: OwnershipLoad; // from the checked-out base branch
   codeOwnersText: string | undefined; // `.github/CODEOWNERS` from the checked-out base branch
   log?: (message: string) => void;
 };
@@ -88,6 +91,38 @@ async function syncLabels(
   await client.rest("POST", `/repos/${repo}/issues/${number}/labels`, { labels: wanted });
 }
 
+// One entry of `GET /pulls/{n}/commits`.
+type GhPullCommit = {
+  sha: string;
+  author?: { login?: string } | null;
+  commit?: { message?: string };
+};
+
+// The PR's commits. A commit by the bot also gets its own file list from
+// `GET /commits/{sha}`. With more than MAX_COMMITS the gate is red anyway, so it fetches
+// no details.
+async function readCommits(
+  client: GithubClient,
+  repo: string,
+  pullNumber: number,
+): Promise<CommitFacts[]> {
+  const list = await client.paginate<GhPullCommit>(`/repos/${repo}/pulls/${pullNumber}/commits`);
+  const facts: CommitFacts[] = [];
+  for (const c of list) {
+    const login = typeof c.author?.login === "string" ? c.author.login : undefined;
+    const fact: CommitFacts = { sha: String(c.sha), login, message: c.commit?.message ?? "" };
+    if (list.length <= MAX_COMMITS && login?.toLowerCase() === BOT_LOGIN.toLowerCase()) {
+      const detail = await client.rest<{ files?: CommitFile[] } | undefined>(
+        "GET",
+        `/repos/${repo}/commits/${c.sha}`,
+      );
+      if (Array.isArray(detail?.files)) fact.files = detail.files;
+    }
+    facts.push(fact);
+  }
+  return facts;
+}
+
 type Judged = { pull: GhPull; verdict: ReturnType<typeof computeVerdict> };
 
 // Reads one PR and computes its verdict. No writes.
@@ -100,6 +135,7 @@ async function evaluate(
   const pull = await client.rest<GhPull>("GET", `/repos/${repo}/pulls/${pullNumber}`);
   const files = await client.paginate<GhFile>(`/repos/${repo}/pulls/${pullNumber}/files`);
   const reviews = await client.paginate<GhReview>(`/repos/${repo}/pulls/${pullNumber}/reviews`);
+  const commits = await readCommits(client, repo, pullNumber);
   const verdict = computeVerdict({
     number: pull.number,
     headSha: pull.head.sha,
@@ -108,6 +144,8 @@ async function evaluate(
     files,
     changedFiles: pull.changed_files,
     reviews,
+    commits,
+    ownership: input.ownership,
     codeOwners: parseCodeOwners(input.codeOwnersText),
     botLogin: BOT_LOGIN,
     policy: input.policy,

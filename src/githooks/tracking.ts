@@ -36,6 +36,18 @@ function splitTrailers(message: string): { body: string; trailers: string[] } {
   return { body: lines.slice(0, start - 1).join("\n"), trailers: lines.slice(start) };
 }
 
+// The values of every trailer in the message's final trailer block, by key. The commit-msg
+// hook and SOBECK both read trailers through this one rule.
+export function parseTrailers(message: string): Map<string, string[]> {
+  const values = new Map<string, string[]>();
+  for (const line of splitTrailers(message).trailers) {
+    const match = TRAILER_LINE.exec(line);
+    if (match?.[1])
+      values.set(match[1], [...(values.get(match[1]) ?? []), (match[2] ?? "").trim()]);
+  }
+  return values;
+}
+
 export type TrailerResult = { ok: true; message: string } | { ok: false; errors: string[] };
 
 // Adds any missing Zd-* trailer from the environment, then checks that all five are
@@ -46,12 +58,7 @@ export function ensureTrailers(
 ): TrailerResult {
   const { body, trailers } = splitTrailers(message);
   if (body.trim() === "") return { ok: false, errors: ["empty commit message"] };
-  const values = new Map<string, string[]>();
-  for (const line of trailers) {
-    const match = TRAILER_LINE.exec(line);
-    if (match?.[1])
-      values.set(match[1], [...(values.get(match[1]) ?? []), (match[2] ?? "").trim()]);
-  }
+  const values = parseTrailers(message);
   const added: string[] = [];
   const errors: string[] = [];
   for (const t of TRAILERS) {

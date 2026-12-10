@@ -4,7 +4,7 @@ import { appendFileSync, mkdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { decidePreToolUse, isGaiaMode } from "./decide.ts";
-import { guard, policy, readInput, rootOf } from "./io.ts";
+import { guard, ownership, policy, readInput, rootOf } from "./io.ts";
 
 // Resolves symlinks. For a file that does not exist yet, resolves its parent folder.
 function realpath(path: string): string {
@@ -25,6 +25,7 @@ guard("PreToolUse", () => {
   const decision = decidePreToolUse(input, {
     env,
     policy: policy(),
+    ownership: ownership(),
     root: realpath(rootOf(env, input)),
     realpath,
   });

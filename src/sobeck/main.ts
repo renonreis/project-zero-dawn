@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { loadOwnershipFile } from "../policy/ownership.ts";
 import { loadPolicyFile } from "../policy/policy.ts";
 import { createClient } from "./github.ts";
 import { run } from "./run.ts";
@@ -30,6 +31,7 @@ async function main(): Promise<number> {
     eventName,
     payload,
     policy: loadPolicyFile(new URL("../../policy/risk.json", import.meta.url)),
+    ownership: loadOwnershipFile(new URL("../../policy/ownership.json", import.meta.url)),
     codeOwnersText: readOptional(new URL("../../.github/CODEOWNERS", import.meta.url)),
     log: (message) => console.log(message),
   });

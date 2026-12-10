@@ -2,6 +2,7 @@
 // checkout this code lives in (in GAIA runs, the pinned copy of main), and pick the root.
 
 import { readFileSync } from "node:fs";
+import { loadOwnershipFile } from "../policy/ownership.ts";
 import { loadPolicyFile } from "../policy/policy.ts";
 import { type Env, isGaiaMode } from "./decide.ts";
 
@@ -12,6 +13,9 @@ export function readInput(): Record<string, unknown> {
 }
 
 export const policy = () => loadPolicyFile(new URL("../../policy/risk.json", import.meta.url));
+
+export const ownership = () =>
+  loadOwnershipFile(new URL("../../policy/ownership.json", import.meta.url));
 
 // The tree the agent works in: GAIA's worktree, else the project the session started in.
 export function rootOf(env: Env, input: Record<string, unknown>): string {
