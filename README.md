@@ -29,6 +29,7 @@ Use pnpm, never npm or yarn.
 - `pnpm bot <command> [args...]`: run one command as the bot (`git commit`, `git push`, `gh pr create`) with a short-lived token.
 - `pnpm gaia run <task-id>`: run a task from worktree to PR. Only the engineer starts runs.
 - `pnpm ruleset:apply [--dry-run]`: apply the `main` ruleset to GitHub. Only the engineer runs it.
+- `node src/report/runs.ts <runs.jsonl>`: print a JSON summary of the final records in one GAIA run log (for example `~/.zero-dawn/runs/YYYY-MM.jsonl`). It counts runs per outcome and per function, and sums output tokens. Lines that are not valid JSON are skipped. It only reads the file.
 
 ## Learn more
 
