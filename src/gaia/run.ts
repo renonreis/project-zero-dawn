@@ -51,14 +51,109 @@ export type Outcome =
   | "cap_reached"
   | "usage_limit"
   | "no_changes"
+  | "stage_failed"
   | "error";
 
-const rank = (lane: Lane) => LANES_BY_RISK.length - LANES_BY_RISK.indexOf(lane);
+export const rank = (lane: Lane) => LANES_BY_RISK.length - LANES_BY_RISK.indexOf(lane);
 
-function must(r: ReturnType<Exec>, what: string): string {
+export function must(r: ReturnType<Exec>, what: string): string {
   if (r.status !== 0)
     throw new Error(`${what} failed: ${compressOutput(r.stderr || r.stdout, 10, 600)}`);
   return r.stdout;
+}
+
+// The time before which no run may start, if a back-off is in force.
+export function backoffUntil(paths: Paths, deps: Deps): Date | undefined {
+  if (!deps.exists(paths.backoff)) return undefined;
+  const until = new Date(deps.readFile(paths.backoff).trim());
+  return !Number.isNaN(until.getTime()) && until > deps.now() ? until : undefined;
+}
+
+// Refreshes the pinned control copy of main and returns its commit.
+export function refreshControl(paths: Paths, deps: Deps): string {
+  const { exec } = deps;
+  must(exec("git", ["fetch", "-q", "origin"], { cwd: paths.repo }), "git fetch");
+  if (deps.exists(paths.control)) {
+    must(
+      exec("git", ["checkout", "-q", "--detach", "origin/main"], { cwd: paths.control }),
+      "control update",
+    );
+  } else {
+    must(
+      exec("git", ["worktree", "add", "-q", "--detach", paths.control, "origin/main"], {
+        cwd: paths.repo,
+      }),
+      "control create",
+    );
+  }
+  return must(exec("git", ["rev-parse", "HEAD"], { cwd: paths.control }), "rev-parse").trim();
+}
+
+// A fresh worktree on the task branch, with dependencies installed.
+export function createWorktree(paths: Paths, deps: Deps, branch: string, worktree: string): void {
+  const { exec } = deps;
+  must(
+    exec("git", ["worktree", "add", "-q", "-b", branch, worktree, "origin/main"], {
+      cwd: paths.repo,
+    }),
+    "worktree add",
+  );
+  must(
+    exec("pnpm", ["install", "--frozen-lockfile", "--silent"], { cwd: worktree }),
+    "pnpm install",
+  );
+}
+
+// What the hooks denied during the run, read from the denials log.
+export function readDenials(paths: Paths, deps: Deps, runId: string): unknown[] {
+  const denialFile = `${paths.logDir}/${runId}.denials.jsonl`;
+  if (!deps.exists(denialFile)) return [];
+  return deps
+    .readFile(denialFile)
+    .split("\n")
+    .filter((l) => l !== "")
+    .map((l) => JSON.parse(l));
+}
+
+// `gh pr create` as the bot, with the lane and function labels. Returns the PR URL.
+export function createPr(
+  deps: Deps,
+  opts: {
+    worktree: string;
+    env: NodeJS.ProcessEnv;
+    branch: string;
+    title: string;
+    lane: Lane;
+    fn: string;
+    body: string;
+  },
+): string | undefined {
+  return must(
+    deps.exec(
+      "gh",
+      [
+        "pr",
+        "create",
+        "--base",
+        "main",
+        "--head",
+        opts.branch,
+        "--title",
+        opts.title,
+        "--label",
+        `lane:${opts.lane}`,
+        "--label",
+        `zd:${opts.fn}`,
+        "--body",
+        opts.body,
+      ],
+      { cwd: opts.worktree, env: opts.env },
+    ),
+    "gh pr create",
+  )
+    .trim()
+    .split("\n")
+    .pop();
 }
 
 export async function runTask(task: Task, paths: Paths, deps: Deps): Promise<Outcome> {
@@ -83,48 +178,20 @@ export async function runTask(task: Task, paths: Paths, deps: Deps): Promise<Out
     model: task.model,
   };
   try {
-    if (deps.exists(paths.backoff)) {
-      const until = new Date(deps.readFile(paths.backoff).trim());
-      if (!Number.isNaN(until.getTime()) && until > deps.now()) {
-        outcome = "usage_limit";
-        detail = `backing off until ${until.toISOString()}`;
-        log(detail);
-        return outcome;
-      }
+    const until = backoffUntil(paths, deps);
+    if (until) {
+      outcome = "usage_limit";
+      detail = `backing off until ${until.toISOString()}`;
+      log(detail);
+      return outcome;
     }
 
     // 1. Refresh the pinned control copy of main. Every gate-side step runs from it.
-    must(exec("git", ["fetch", "-q", "origin"], { cwd: paths.repo }), "git fetch");
-    if (deps.exists(paths.control)) {
-      must(
-        exec("git", ["checkout", "-q", "--detach", "origin/main"], { cwd: paths.control }),
-        "control update",
-      );
-    } else {
-      must(
-        exec("git", ["worktree", "add", "-q", "--detach", paths.control, "origin/main"], {
-          cwd: paths.repo,
-        }),
-        "control create",
-      );
-    }
-    controlSha = must(
-      exec("git", ["rev-parse", "HEAD"], { cwd: paths.control }),
-      "rev-parse",
-    ).trim();
+    controlSha = refreshControl(paths, deps);
     deps.appendLog({ ...base, phase: "started", startedAt: started.toISOString(), controlSha });
 
     // 2. A fresh worktree on the task branch, with dependencies installed.
-    must(
-      exec("git", ["worktree", "add", "-q", "-b", branch, worktree, "origin/main"], {
-        cwd: paths.repo,
-      }),
-      "worktree add",
-    );
-    must(
-      exec("pnpm", ["install", "--frozen-lockfile", "--silent"], { cwd: worktree }),
-      "pnpm install",
-    );
+    createWorktree(paths, deps, branch, worktree);
 
     // 3. The prompt: goal, effort, done when, and only the declared context.
     const contextFiles = task.context.map((path) => ({
@@ -278,32 +345,15 @@ export async function runTask(task: Task, paths: Paths, deps: Deps): Promise<Out
         "",
         `Run \`${runId}\`, spec \`${task.spec}\`, model \`${task.model}\`, retries ${retries}.`,
       ].join("\n");
-      pr = must(
-        exec(
-          "gh",
-          [
-            "pr",
-            "create",
-            "--base",
-            "main",
-            "--head",
-            branch,
-            "--title",
-            `${task.function.toUpperCase()}: ${task.id}`,
-            "--label",
-            `lane:${task.lane}`,
-            "--label",
-            `zd:${task.function}`,
-            "--body",
-            body,
-          ],
-          { cwd: worktree, env: botEnv },
-        ),
-        "gh pr create",
-      )
-        .trim()
-        .split("\n")
-        .pop();
+      pr = createPr(deps, {
+        worktree,
+        env: botEnv,
+        branch,
+        title: `${task.function.toUpperCase()}: ${task.id}`,
+        lane: task.lane,
+        fn: task.function,
+        body,
+      });
     } finally {
       await bot.revoke();
     }
@@ -315,15 +365,7 @@ export async function runTask(task: Task, paths: Paths, deps: Deps): Promise<Out
     return outcome;
   } finally {
     // 8. One final record, whatever happened.
-    let denials: unknown[] = [];
-    const denialFile = `${paths.logDir}/${runId}.denials.jsonl`;
-    if (deps.exists(denialFile)) {
-      denials = deps
-        .readFile(denialFile)
-        .split("\n")
-        .filter((l) => l !== "")
-        .map((l) => JSON.parse(l));
-    }
+    const denials = readDenials(paths, deps, runId);
     deps.appendLog({
       ...base,
       phase: "final",

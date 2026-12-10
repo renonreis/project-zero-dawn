@@ -5,6 +5,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { runFlow } from "./flow-run.ts";
 import { botEnv, installationToken, revokeToken } from "./github-app.ts";
 import { type Deps, type Paths, runTask } from "./run.ts";
 import { validateTask } from "./task.ts";
@@ -97,7 +98,8 @@ async function main(): Promise<number> {
     backoff: join(ZD, "backoff-until"),
     logDir: join(ZD, "runs"),
   };
-  const outcome = await runTask(checked.task, paths, deps);
+  const run = checked.task.flow === "feature" ? runFlow : runTask;
+  const outcome = await run(checked.task, paths, deps);
   return outcome === "pr_opened" ? 0 : 1;
 }
 

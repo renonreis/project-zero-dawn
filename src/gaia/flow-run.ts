@@ -1,0 +1,618 @@
+// GAIA's stage machine (F2.1): walks the `feature` flow in flow.ts. Code decides every
+// step, every commit and every edge; the model only fills one stage at a time, in its
+// own session, and never writes a commit message.
+
+import { randomUUID } from "node:crypto";
+import { compressOutput } from "../hooks/decide.ts";
+import { laneOfDiff } from "../policy/lane.ts";
+import { loadPolicyFile } from "../policy/policy.ts";
+import { addedLinesByFile, parseNameStatus, withAddedLines } from "./diff.ts";
+import {
+  FEATURE_FLOW,
+  nextStage,
+  type StageDef,
+  type StageName,
+  type StageResult,
+  stageDef,
+  writeAllowed,
+} from "./flow.ts";
+import {
+  backoffUntil,
+  createPr,
+  createWorktree,
+  type Deps,
+  must,
+  type Outcome,
+  type Paths,
+  rank,
+  readDenials,
+  refreshControl,
+} from "./run.ts";
+import { scrubbedEnv, seatbeltProfile } from "./sandbox.ts";
+import { type Plan, parseStageOutput } from "./schemas.ts";
+import { emptyStats, foldEvent, isUsageLimit, type Usage } from "./stream.ts";
+import { DEFAULT_FLOW_RETRIES, type Task } from "./task.ts";
+
+// A terminal outcome, thrown from anywhere in the loop and caught once.
+class Stop extends Error {
+  outcome: Outcome;
+  constructor(outcome: Outcome, detail: string) {
+    super(detail);
+    this.outcome = outcome;
+  }
+}
+
+type StageState = { session?: string; retries: number; turns: number; summary?: string };
+type Visit = {
+  stage: StageName;
+  tokens: Usage;
+  turns: number;
+  files: string[];
+  errors: string[];
+  outcome: "passed" | "failed" | "interrupted";
+};
+
+const MAX_DIFF_CHARS = 60_000;
+const REENTRY =
+  "Earlier stages changed the code since your last turn. Check your stage's work against the current files, fix what no longer holds, and end with the same final JSON object.";
+
+// Model text goes into the PR body only, as one short line: no control characters, no
+// backticks, and no live @mention.
+export function oneLine(text: string, max = 300): string {
+  const flat = text
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: strips control characters
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .replaceAll("`", "'")
+    .replaceAll("@", "@​")
+    .replace(/\s+/g, " ")
+    .trim();
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+}
+
+const sumUsage = (a: Usage, b: Usage): Usage => ({
+  input: a.input + b.input,
+  output: a.output + b.output,
+  cacheRead: a.cacheRead + b.cacheRead,
+  cacheWrite: a.cacheWrite + b.cacheWrite,
+});
+const noUsage = (): Usage => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+
+// A failure in `pnpm test` that is a test file not loading (syntax, import), named by
+// one of the files the test stage wrote.
+const LOAD_ERROR =
+  /SyntaxError|ERR_MODULE_NOT_FOUND|ERR_UNKNOWN_FILE_EXTENSION|Cannot find (module|package)|does not provide an export|ERR_REQUIRE_ESM|ERR_INVALID_ARG_TYPE|ReferenceError/;
+export function isLoadFailure(output: string, testFiles: Iterable<string>): boolean {
+  if (!LOAD_ERROR.test(output)) return false;
+  for (const file of testFiles) if (output.includes(file)) return true;
+  return false;
+}
+
+export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Outcome> {
+  const { exec, log } = deps;
+  const runId = `${deps.now().toISOString().replace(/[:.]/g, "-")}-${task.id}`;
+  const branch = `zd/${task.function}/${task.id}`;
+  const worktree = `${paths.worktrees}/${runId}`;
+  const specPath = `docs/specs/${task.id}.md`;
+  const started = deps.now();
+  const deadline = started.getTime() + task.caps.wallMinutes * 60_000;
+  const flowRetries = task.caps.flowRetries ?? DEFAULT_FLOW_RETRIES;
+  let outcome: Outcome = "error";
+  let detail: string | undefined;
+  let pr: string | undefined;
+  let controlSha: string | undefined;
+  let runUsage = noUsage();
+  let runTurns = 0;
+  let runToolCalls = 0;
+  let usageSource: "result" | "estimate" = "estimate";
+  let flowUsed = 0;
+  let plan: Plan | undefined;
+  const states = new Map<StageName, StageState>();
+  const pending = new Map<StageName, string>(); // what a stage hears when it is visited again
+  const deleted = new Set<string>(); // planned paths that develop removed
+  const testFiles = new Set<string>(); // every file the test stage wrote
+
+  const base = {
+    runId,
+    function: task.function,
+    task: task.id,
+    lane: task.lane,
+    model: task.model,
+  };
+  const state = (name: StageName): StageState => {
+    let s = states.get(name);
+    if (!s) {
+      s = { retries: 0, turns: 0 };
+      states.set(name, s);
+    }
+    return s;
+  };
+
+  // One retry for `name`, for the stage and for the whole run, or the run stops.
+  const spendRetry = (name: StageName, why: string): void => {
+    const s = state(name);
+    const first = oneLine(why.split("\n")[0] ?? why, 200);
+    if (s.retries >= task.caps.retries)
+      throw new Stop("stage_failed", `${name}: out of retries (${task.caps.retries}): ${first}`);
+    if (flowUsed >= flowRetries)
+      throw new Stop("stage_failed", `${name}: flow retries used up (${flowRetries}): ${first}`);
+    s.retries++;
+    flowUsed++;
+  };
+
+  const env: NodeJS.ProcessEnv = {
+    ...scrubbedEnv(process.env),
+    ZD_RUN_ID: runId,
+    ZD_TASK_LANE: task.lane,
+    ZD_CONTROL_DIR: paths.control,
+    ZD_WORKTREE: worktree,
+    ZD_LOG_DIR: paths.logDir,
+    CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+    CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
+  };
+
+  const sandboxed = (command: string) =>
+    exec("sandbox-exec", ["-p", seatbeltProfile(worktree), "/bin/sh", "-c", command], {
+      cwd: worktree,
+      env: scrubbedEnv(process.env),
+    });
+  const outputOf = (r: { stdout: string; stderr: string }) =>
+    compressOutput(`${r.stdout}\n${r.stderr}`, 80, 2000);
+
+  // The prompt: the stage prompt from the control copy, the task, and only the declared inputs.
+  const file = (path: string) =>
+    `<file path="${path}">\n${deps.exists(`${worktree}/${path}`) ? deps.readFile(`${worktree}/${path}`) : "(does not exist yet)"}\n</file>`;
+  const developDiff = () => {
+    const diff = must(
+      exec("git", ["diff", "--no-color", "origin/main", "HEAD", "--", "src"], { cwd: worktree }),
+      "git diff",
+    );
+    return `<diff of="src/">\n${diff.length > MAX_DIFF_CHARS ? `${diff.slice(0, MAX_DIFF_CHARS)}\n(diff cut)` : diff}\n</diff>`;
+  };
+  const inputs = (name: StageName): string[] => {
+    switch (name) {
+      case "scope":
+        return [file("AGENTS.md"), file("docs/scope/scope.md")];
+      case "architect":
+        return [file(specPath)];
+      case "develop":
+        return [
+          file(specPath),
+          `<plan>\n${JSON.stringify(plan, null, 2)}\n</plan>`,
+          ...(plan?.files ?? []).map(file),
+        ];
+      default:
+        return [file(specPath), developDiff()];
+    }
+  };
+  const firstPrompt = (def: StageDef): string => {
+    const stagePrompt = deps
+      .readFile(`${paths.control}/${def.prompt}`)
+      .replaceAll("<task-id>", task.id);
+    return [
+      stagePrompt.trimEnd(),
+      "",
+      "## Task",
+      `Goal: ${task.goal}`,
+      `Effort: ${task.effort}`,
+      "",
+      "## Inputs",
+      ...inputs(def.name),
+      "",
+      "Edit files only: do not commit, push or open a PR.",
+    ].join("\n");
+  };
+
+  // One model invocation. Returns the final message text, or an error to feed back.
+  const invoke = async (
+    def: StageDef,
+    visit: Visit,
+    prompt: string,
+    resume: boolean,
+  ): Promise<{ text: string; error?: string }> => {
+    const s = state(def.name);
+    const wallMs = deadline - deps.now().getTime();
+    if (wallMs <= 0) throw interrupted(visit, "cap_reached", "wall time");
+    const turnsLeft = task.caps.turns - s.turns;
+    if (turnsLeft <= 0) throw interrupted(visit, "cap_reached", `turns in ${def.name}`);
+    let st = emptyStats();
+    let capHit = false;
+    const session = await deps.claude({
+      args: [
+        "-p",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--model",
+        def.model ?? task.model,
+        "--max-turns",
+        String(turnsLeft),
+        "--permission-mode",
+        "dontAsk",
+        "--setting-sources",
+        "project",
+        "--settings",
+        `${paths.control}/src/gaia/run-settings.json`,
+        ...(resume ? ["--resume", s.session ?? ""] : ["--session-id", s.session ?? ""]),
+        prompt,
+      ],
+      cwd: worktree,
+      env: { ...env, ZD_FUNCTION: def.function, ZD_STAGE: def.name },
+      wallMs,
+      onLine: (line) => {
+        st = foldEvent(st, line);
+        if (runUsage.output + st.usage.output > task.caps.outputTokens) capHit = true;
+        return !capHit;
+      },
+    });
+    runUsage = sumUsage(runUsage, st.usage);
+    visit.tokens = sumUsage(visit.tokens, st.usage);
+    visit.turns += st.turns;
+    runTurns += st.turns;
+    runToolCalls += st.toolCalls;
+    s.turns += st.turns;
+    usageSource = st.usageSource === "result" ? "result" : usageSource;
+    if (isUsageLimit(st, session.stderr)) {
+      const until = new Date(deps.now().getTime() + 60 * 60_000);
+      deps.writeFile(paths.backoff, until.toISOString());
+      throw interrupted(
+        visit,
+        "usage_limit",
+        "usage limit signal; no new run before the back-off time",
+      );
+    }
+    if (capHit || session.killed || st.result?.subtype === "error_max_turns") {
+      throw interrupted(
+        visit,
+        "cap_reached",
+        session.killed ? "wall time" : capHit ? "output tokens" : `turns in ${def.name}`,
+      );
+    }
+    if (st.result?.isError) return { text: "", error: "the session ended with an error" };
+    return { text: st.result?.text ?? "" };
+  };
+  const interrupted = (visit: Visit, kind: Outcome, why: string): Stop => {
+    visit.outcome = "interrupted";
+    return new Stop(kind, why);
+  };
+
+  // Stages the diff since the last stage commit and reads it back from git.
+  const stageDiff = () => {
+    must(exec("git", ["add", "-A", "--", ".", ":(exclude).zd"], { cwd: worktree }), "git add");
+    const raw = must(
+      exec("git", ["diff", "--cached", "--name-status", "-M", "-z", "HEAD"], { cwd: worktree }),
+      "git diff",
+    );
+    return parseNameStatus(raw);
+  };
+
+  // The lane of the whole change from origin/main, judged by the control copy's policy.
+  const checkLane = () => {
+    const entries = parseNameStatus(
+      must(
+        exec("git", ["diff", "--cached", "--name-status", "-M", "-z", "origin/main"], {
+          cwd: worktree,
+        }),
+        "git diff",
+      ),
+    );
+    if (entries.length === 0) return;
+    const patch = must(
+      exec("git", ["diff", "--cached", "-U0", "--no-color", "origin/main"], { cwd: worktree }),
+      "git diff -U0",
+    );
+    const lane = laneOfDiff(
+      loadPolicyFile(`${paths.control}/policy/risk.json`),
+      withAddedLines(entries, addedLinesByFile(patch)),
+    );
+    if (rank(lane.lane) > rank(task.lane)) throw new Stop("lane_exceeded", lane.reason);
+  };
+
+  const commit = async (def: StageDef) => {
+    const bot = await deps.botEnv();
+    try {
+      must(
+        exec(
+          "git",
+          [
+            "-c",
+            `core.hooksPath=${paths.control}/githooks`,
+            "commit",
+            "-q",
+            "--allow-empty", // one commit per model stage, even when it wrote nothing
+            "-m",
+            `${def.name}(${task.id}): ${def.name} stage`,
+          ],
+          {
+            cwd: worktree,
+            env: {
+              ...bot.env,
+              ZD_FUNCTION: def.function,
+              ZD_RUN_ID: runId,
+              ZD_SPEC: specPath,
+              ZD_TASK_LANE: task.lane,
+              ZD_MODEL: def.model ?? task.model,
+            },
+          },
+        ),
+        "commit",
+      );
+    } finally {
+      await bot.revoke();
+    }
+  };
+
+  // A model stage: session, checks, retries with only the errors, then one commit.
+  const modelStage = async (def: StageDef, visit: Visit) => {
+    const s = state(def.name);
+    const reentry = s.session !== undefined;
+    s.session ??= randomUUID();
+    let prompt = reentry ? (pending.get(def.name) ?? REENTRY) : firstPrompt(def);
+    pending.delete(def.name);
+    let resume = reentry;
+    for (;;) {
+      const run = await invoke(def, visit, prompt, resume);
+      resume = true;
+      const entries = stageDiff();
+      checkLane();
+      const errors: string[] = [];
+      if (run.error) errors.push(run.error);
+      const parsed = parseStageOutput(def.name, run.text);
+      if (!parsed.ok) errors.push(...parsed.errors.map((e) => `final message: ${e}`));
+      visit.files = entries.flatMap((e) => (e.previousPath ? [e.previousPath, e.path] : [e.path]));
+      const bad = visit.files.filter((f) => !writeAllowed(def, task.id, f, plan?.files ?? []));
+      // A symlink inside an allowed folder could point anywhere, so stages write none.
+      const raw = must(
+        exec("git", ["diff", "--cached", "--raw", "-z", "HEAD"], { cwd: worktree }),
+        "git diff --raw",
+      );
+      const links = symlinksIn(raw);
+      if (links.length > 0) {
+        errors.push(`symlinks are not allowed; remove: ${links.slice(0, 10).join(", ")}`);
+      }
+      if (bad.length > 0) {
+        errors.push(
+          def.writes.length === 0
+            ? `${def.name} may not write files; remove: ${bad.slice(0, 10).join(", ")}`
+            : `these paths are outside what ${def.name} may write; revert them: ${bad.slice(0, 10).join(", ")}`,
+        );
+      }
+      if (def.name === "scope" && !entries.some((e) => e.path === specPath)) {
+        errors.push(`${specPath} was not written`);
+      }
+      if (def.name === "develop") {
+        for (const e of entries) if (e.status === "removed") deleted.add(e.path);
+        const missing = (plan?.files ?? []).filter(
+          (f) => !deps.exists(`${worktree}/${f}`) && !deleted.has(f),
+        );
+        if (missing.length > 0) errors.push(`planned files not written: ${missing.join(", ")}`);
+      }
+      if (errors.length === 0 && parsed.ok) {
+        await commit(def);
+        s.summary = "approach" in parsed.value ? parsed.value.approach : parsed.value.summary;
+        if ("files" in parsed.value) plan = parsed.value;
+        if (def.name === "test") for (const f of visit.files) testFiles.add(f);
+        return;
+      }
+      visit.errors.push(...errors);
+      spendRetry(def.name, errors[0] ?? "stage checks failed");
+      log(`retry ${def.name}: ${errors.length} problem(s)`);
+      prompt = `These checks failed after your last message. Fix them.\n\n${compressOutput(errors.map((e) => `- ${e}`).join("\n"), 40, 2000)}`;
+    }
+  };
+
+  // Runs a command in the sandbox. Returns the compressed output on a failure.
+  const sandboxFailure = (command: string): string | undefined => {
+    const r = sandboxed(command);
+    return r.status === 0 ? undefined : outputOf(r);
+  };
+
+  const finalChecks = (): string | undefined => {
+    const failures: string[] = [];
+    const gate = sandboxFailure("pnpm check && pnpm test");
+    if (gate) failures.push(`## pnpm check && pnpm test\n${gate}`);
+    for (const check of task.doneWhen) {
+      const failed = sandboxFailure(check.run);
+      if (failed) failures.push(`## ${check.label}\n${failed}`);
+    }
+    return failures.length > 0 ? compressOutput(failures.join("\n\n"), 80, 2000) : undefined;
+  };
+
+  const openPr = async () => {
+    const bot = await deps.botEnv();
+    try {
+      const botEnv = {
+        ...bot.env,
+        ZD_FUNCTION: task.function,
+        ZD_RUN_ID: runId,
+        ZD_SPEC: specPath,
+        ZD_TASK_LANE: task.lane,
+        ZD_MODEL: task.model,
+      };
+      must(
+        exec(
+          "git",
+          ["-c", `core.hooksPath=${paths.control}/githooks`, "push", "-q", "-u", "origin", branch],
+          { cwd: worktree, env: botEnv },
+        ),
+        "push",
+      );
+      pr = createPr(deps, {
+        worktree,
+        env: botEnv,
+        branch,
+        title: `${task.function.toUpperCase()}: ${task.id}`,
+        lane: task.lane,
+        fn: task.function,
+        body: prBody(),
+      });
+    } finally {
+      await bot.revoke();
+    }
+  };
+
+  const modelStages = () => FEATURE_FLOW.filter((d) => d.model !== null);
+  const prBody = (): string => {
+    const lines = modelStages().map(
+      (d) => `${d.name}: ${oneLine(states.get(d.name)?.summary ?? "no summary")}`,
+    );
+    return [
+      "> **TL;DR (pt-br)**",
+      `> - **O que é:** ${oneLine(task.goal, 500)}`,
+      "> - **Estágios:**",
+      ...lines.map((l) => `>   - ${l}`),
+      `> - **Lane:** ${task.lane}`,
+      "",
+      "## Goal",
+      task.goal,
+      "",
+      "## Stages",
+      ...lines.map((l) => `- ${l}`),
+      "",
+      "## Done when (checked by GAIA)",
+      ...task.doneWhen.map((c) => `- [x] ${c.label}`),
+      "",
+      `Run \`${runId}\`, spec \`${specPath}\`, flow \`feature\`, retries ${flowUsed}.`,
+    ].join("\n");
+  };
+
+  try {
+    const until = backoffUntil(paths, deps);
+    if (until) {
+      outcome = "usage_limit";
+      detail = `backing off until ${until.toISOString()}`;
+      log(detail);
+      return outcome;
+    }
+    controlSha = refreshControl(paths, deps);
+    deps.appendLog({
+      ...base,
+      phase: "started",
+      flow: task.flow,
+      startedAt: started.toISOString(),
+      controlSha,
+    });
+    createWorktree(paths, deps, branch, worktree);
+
+    let stage: StageName | "done" = "scope";
+    while (stage !== "done") {
+      const def = stageDef(stage);
+      const s = state(def.name);
+      const visit: Visit = {
+        stage: def.name,
+        tokens: noUsage(),
+        turns: 0,
+        files: [],
+        errors: [],
+        outcome: "failed",
+      };
+      let result: StageResult = "pass";
+      let failure = "";
+      try {
+        if (def.name === "check") {
+          failure = sandboxFailure("pnpm check") ?? "";
+          if (failure) result = "fail";
+        } else if (def.name === "pr") {
+          await openPr();
+        } else {
+          await modelStage(def, visit);
+          if (def.name === "test") {
+            const r = sandboxed("pnpm test");
+            if (r.status !== 0) {
+              failure = outputOf(r);
+              result = isLoadFailure(failure, testFiles) ? "load_fail" : "fail";
+            }
+          } else if (def.name === "document") {
+            failure = finalChecks() ?? "";
+            if (failure) result = "fail";
+          }
+        }
+        if (failure) visit.errors.push(failure);
+        visit.outcome = result === "pass" ? "passed" : "failed";
+      } finally {
+        deps.appendLog({
+          ...base,
+          phase: "stage",
+          stage: def.name,
+          function: def.function,
+          model: def.model,
+          sessionId: s.session ?? null,
+          tokens: visit.tokens,
+          turns: visit.turns,
+          retries: s.retries,
+          filesWritten: visit.files,
+          outcome: visit.outcome,
+          errors: visit.errors.map((e) => compressOutput(e, 40, 2000)),
+        });
+      }
+      const next = nextStage(def.name, result);
+      if (result !== "pass" && next !== "done") {
+        spendRetry(next, failure);
+        const label = def.name === "document" ? "The final checks" : `The ${def.name} stage checks`;
+        pending.set(
+          next,
+          `${label} failed. Fix only what they report.\n\n${compressOutput(failure, 80, 2000)}`,
+        );
+        log(`${def.name} failed; back to ${next}`);
+      }
+      stage = next;
+    }
+    outcome = "pr_opened";
+    return outcome;
+  } catch (error) {
+    if (error instanceof Stop) {
+      outcome = error.outcome;
+      detail = error.message;
+    } else {
+      outcome = "error";
+      detail = error instanceof Error ? error.message : String(error);
+    }
+    return outcome;
+  } finally {
+    deps.appendLog({
+      ...base,
+      phase: "final",
+      flow: task.flow,
+      startedAt: started.toISOString(),
+      controlSha,
+      tokens: { ...runUsage, source: usageSource },
+      toolCalls: runToolCalls,
+      turns: runTurns,
+      durationMs: deps.now().getTime() - started.getTime(),
+      retries: flowUsed,
+      stages: modelStages()
+        .filter((d) => states.has(d.name))
+        .map((d) => ({
+          stage: d.name,
+          function: d.function,
+          model: d.model,
+          sessionId: states.get(d.name)?.session,
+          retries: states.get(d.name)?.retries ?? 0,
+          summary: states.get(d.name)?.summary,
+        })),
+      hookDenials: readDenials(paths, deps, runId),
+      outcome,
+      detail,
+      pr,
+      worktree,
+    });
+    if (outcome === "pr_opened") {
+      exec("git", ["worktree", "remove", "--force", worktree], { cwd: paths.repo });
+    }
+    log(`${outcome}${detail ? `: ${detail}` : ""}${pr ? ` ${pr}` : ""}`);
+  }
+}
+
+// Paths whose new mode is a symlink (120000) in `git diff --raw -z` output.
+export function symlinksIn(raw: string): string[] {
+  const parts = raw.split("\0").filter((p) => p !== "");
+  const links: string[] = [];
+  for (let i = 0; i < parts.length; ) {
+    const meta = parts[i++] ?? "";
+    const fields = meta.replace(/^:/, "").split(" ");
+    const newMode = fields[1];
+    const status = fields[4] ?? "";
+    const path = status.startsWith("R") || status.startsWith("C") ? (i++, parts[i++]) : parts[i++];
+    if (newMode === "120000" && path) links.push(path);
+  }
+  return links;
+}
