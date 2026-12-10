@@ -5,6 +5,9 @@ export type NightConfig = {
   maxRuns: number;
   maxOutputTokens: number;
   maxConsecutiveFailures: number;
+  // How long to keep waiting when the only blockers are open green PRs, which SOBECK
+  // usually merges within minutes. 0 turns the wait off.
+  maxIdleMinutes: number;
 };
 
 export const NIGHT_DEFAULTS: NightConfig = {
@@ -12,6 +15,7 @@ export const NIGHT_DEFAULTS: NightConfig = {
   maxRuns: 6,
   maxOutputTokens: 400_000,
   maxConsecutiveFailures: 2,
+  maxIdleMinutes: 15,
 };
 
 export type ConfigResult = { ok: true; night: NightConfig } | { ok: false; errors: string[] };
@@ -39,7 +43,12 @@ export function parseConfig(text: string | undefined): ConfigResult {
   for (const [key, value] of Object.entries(raw)) {
     if (!Object.hasOwn(NIGHT_DEFAULTS, key)) {
       errors.push(`night.${key}: unknown key`);
-    } else if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    } else if (
+      typeof value !== "number" ||
+      !Number.isFinite(value) ||
+      value < 0 ||
+      (value === 0 && key !== "maxIdleMinutes")
+    ) {
       errors.push(`night.${key}: a positive number`);
     } else if (key !== "maxHours" && !Number.isInteger(value)) {
       errors.push(`night.${key}: a positive whole number`);
