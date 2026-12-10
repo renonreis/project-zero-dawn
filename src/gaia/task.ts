@@ -5,7 +5,13 @@ import { FUNCTIONS } from "../sobeck/config.ts";
 
 export type Lane = "green" | "yellow" | "red";
 export type DoneWhen = { label: string; run: string };
-export type Caps = { turns: number; wallMinutes: number; outputTokens: number; retries: number };
+export type Caps = {
+  turns: number;
+  wallMinutes: number;
+  outputTokens: number;
+  retries: number;
+  flowRetries?: number; // flow tasks only; the runner defaults it to DEFAULT_FLOW_RETRIES
+};
 export type Task = {
   id: string;
   function: (typeof FUNCTIONS)[number];
@@ -17,10 +23,18 @@ export type Task = {
   doneWhen: DoneWhen[];
   context: string[];
   caps: Caps;
+  flow?: "feature";
 };
 
 export const DEFAULT_CAPS: Caps = { turns: 40, wallMinutes: 20, outputTokens: 200_000, retries: 2 };
-const CAP_LIMITS: Caps = { turns: 200, wallMinutes: 120, outputTokens: 1_000_000, retries: 5 };
+export const DEFAULT_FLOW_RETRIES = 4;
+const MAX_FLOW_RETRIES = 10;
+const CAP_LIMITS: Required<Omit<Caps, "flowRetries">> = {
+  turns: 200,
+  wallMinutes: 120,
+  outputTokens: 1_000_000,
+  retries: 5,
+};
 
 export type TaskResult = { ok: true; task: Task } | { ok: false; errors: string[] };
 
@@ -68,6 +82,20 @@ export function validateTask(data: unknown): TaskResult {
       errors.push(`caps.${key}: an integer from ${min} to ${max}`);
     }
   }
+  if (caps.flowRetries !== undefined) {
+    const v = caps.flowRetries;
+    if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v > MAX_FLOW_RETRIES) {
+      errors.push(`caps.flowRetries: an integer from 0 to ${MAX_FLOW_RETRIES}`);
+    }
+  }
+  if (d.flow !== undefined) {
+    if (d.flow !== "feature") errors.push('flow: only "feature" is known');
+    else if (d.function !== "hephaestus")
+      errors.push('flow: a "feature" task needs function "hephaestus"');
+  }
+  // A task with a status is a proposal (F2.5). It must not run until the engineer removes it.
+  if ("status" in d)
+    errors.push("status: a proposed task does not run; remove the field to run it");
   if (errors.length > 0) return { ok: false, errors };
   return {
     ok: true,
