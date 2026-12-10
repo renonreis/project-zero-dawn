@@ -97,6 +97,8 @@ async function main(): Promise<number> {
     worktrees: resolve(repo, "..", "zd-runs"),
     backoff: join(ZD, "backoff-until"),
     logDir: join(ZD, "runs"),
+    tasks: join(ZD, "tasks"),
+    inbox: join(ZD, "inbox"),
   };
   const run = checked.task.flow === "feature" ? runFlow : runTask;
   const outcome = await run(checked.task, paths, deps);

@@ -112,3 +112,44 @@ export function parseStageOutput(stage: StageName, message: string): Validated<S
   }
   return { ok: false, errors: [`stage ${stage} has no model output`] };
 }
+
+export type Route = "fix_task" | "engineer" | "drop";
+export type Finding = { cause: string; evidence: string[]; route: Route; fixGoal?: string };
+
+const ROUTES: readonly string[] = ["fix_task", "engineer", "drop"];
+const MAX_EVIDENCE = 50;
+
+// MINERVA's final message (F2.5). Any miss makes the whole finding invalid.
+export function parseFinding(message: string): Validated<Finding> {
+  const parsed = parseFinalMessage(message);
+  if (!parsed.ok) return { ok: false, errors: [parsed.error] };
+  const v = parsed.value;
+  const errors: string[] = [];
+  const filled = (x: unknown): x is string => typeof x === "string" && x.trim() !== "";
+  if (!filled(v.cause)) errors.push("cause: a non-empty string");
+  const evidence = v.evidence;
+  if (
+    !Array.isArray(evidence) ||
+    evidence.length === 0 ||
+    evidence.length > MAX_EVIDENCE ||
+    !evidence.every(filled)
+  ) {
+    errors.push(`evidence: a list of 1 to ${MAX_EVIDENCE} non-empty strings`);
+  }
+  if (typeof v.route !== "string" || !ROUTES.includes(v.route)) {
+    errors.push("route: fix_task, engineer or drop");
+  }
+  if (v.route === "fix_task" && !filled(v.fixGoal)) {
+    errors.push("fixGoal: a non-empty string when route is fix_task");
+  }
+  if (errors.length > 0) return { ok: false, errors: errors.slice(0, 5) };
+  return {
+    ok: true,
+    value: {
+      cause: v.cause as string,
+      evidence: evidence as string[],
+      route: v.route as Route,
+      ...(v.route === "fix_task" ? { fixGoal: v.fixGoal as string } : {}),
+    },
+  };
+}

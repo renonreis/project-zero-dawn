@@ -42,6 +42,8 @@ export type Paths = {
   worktrees: string; // parent folder for run worktrees
   backoff: string; // file holding the time before which no run may start
   logDir: string; // denials logs
+  tasks: string; // task files; a proposed fix task is written here (F2.5)
+  inbox: string; // notes for the engineer (F2.5)
 };
 
 export type Outcome =
