@@ -27,6 +27,8 @@ export type TickDeps = {
   // Every open PR by the bot. Any of them that fell behind main gets the same safe
   // rebase, because a green PR that is behind never merges under the strict ruleset.
   openBotPrs?: () => Promise<number[]>;
+  // Deletes the zd/* head branches of merged bot PRs; returns the names deleted.
+  cleanBranches?: () => Promise<string[]>;
   writeState: (json: string) => void;
   start: (task: Task) => Promise<void>; // runs one GAIA task to its end
   now: () => Date;
@@ -92,8 +94,14 @@ export async function runTick(deps: TickDeps, options: { now: boolean }): Promis
   } catch (error) {
     deps.log(`rebase step failed: ${error instanceof Error ? error.message : error}`);
   }
+  let deletedBranches: string[] = [];
+  try {
+    deletedBranches = deps.cleanBranches ? await deps.cleanBranches() : [];
+  } catch (error) {
+    deps.log(`branch cleanup failed: ${error instanceof Error ? error.message : error}`);
+  }
   deps.writeState(
-    `${JSON.stringify({ generatedAt: deps.now().toISOString(), states, rebases }, null, 2)}\n`,
+    `${JSON.stringify({ generatedAt: deps.now().toISOString(), states, rebases, deletedBranches }, null, 2)}\n`,
   );
 
   const result: TickResult = { status: "done", states, rebases };

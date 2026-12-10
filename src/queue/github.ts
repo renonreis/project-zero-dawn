@@ -105,3 +105,46 @@ export async function readMergedBy(
   }
   return out;
 }
+
+// SOBECK's newest verdict title on a commit ("green: cleared", "red: held"), or undefined.
+export async function sobeckVerdict(
+  client: GithubClient,
+  repo: string,
+  sha: string,
+): Promise<string | undefined> {
+  const res = await client.rest<{
+    check_runs?: {
+      id: number;
+      external_id?: string | null;
+      app?: { slug?: string } | null;
+      output?: { title?: string | null };
+    }[];
+  }>("GET", `/repos/${repo}/commits/${sha}/check-runs?check_name=sobeck`);
+  const ours = (res?.check_runs ?? [])
+    .filter((r) => r.external_id === "sobeck-gate" && r.app?.slug === "github-actions")
+    .filter((r) => r.output?.title && r.output.title !== "evaluating")
+    .sort((a, b) => b.id - a.id);
+  return ours[0]?.output?.title ?? undefined;
+}
+
+export async function readBranches(client: GithubClient, repo: string) {
+  const list = await client.paginate<{ name: string; commit: { sha: string } }>(
+    `/repos/${repo}/branches`,
+  );
+  return list.map((b) => ({ name: b.name, sha: b.commit.sha }));
+}
+
+export async function readMergedPrsFor(client: GithubClient, repo: string, branch: string) {
+  const owner = repo.split("/")[0];
+  const list = await client.paginate<{
+    merged_at: string | null;
+    head: { ref: string; sha: string };
+    user: { login: string };
+  }>(`/repos/${repo}/pulls?state=closed&head=${owner}:${encodeURIComponent(branch)}`);
+  return list.map((p) => ({
+    headRef: p.head.ref,
+    headSha: p.head.sha,
+    author: p.user.login,
+    merged: p.merged_at !== null,
+  }));
+}
