@@ -28,3 +28,4 @@ Project Zero Dawn is an agent factory. Read `docs/scope/scope.md` before you cha
 - **Function names** (GAIA, SOBECK and the functions) are tracking labels. Never use them as personas in prompts. Use no art or logos from the game.
 - **Language:** repo files are written in English. Replies to the engineer are in PT-BR.
 - **Attribution:** credit only the sources already credited in the scope. Add no new external attribution without the engineer's OK.
+
