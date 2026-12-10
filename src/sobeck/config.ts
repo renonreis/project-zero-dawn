@@ -26,3 +26,9 @@ export const YELLOW_AUTO_LEVEL = 3;
 
 // The files API returns at most 3000 files. A list that long may be cut short.
 export const MAX_FILES = 3000;
+
+// Commits per PR that SOBECK will check one by one. More than this is red.
+export const MAX_COMMITS = 50;
+
+// `GET /commits/{sha}` lists at most this many files per page. A list this long may be cut.
+export const COMMIT_FILE_CAP = 300;

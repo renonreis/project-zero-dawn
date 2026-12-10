@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "functions": {
+    "demeter": ["docs/specs/**"],
+    "eleuthia": [],
+    "hephaestus": ["src/**"],
+    "hades": [],
+    "artemis": ["test/**"],
+    "apollo": ["README.md", "docs/runbook/**", "docs/guides/**", "docs/glossary.md"],
+    "minerva": []
+  }
+}
