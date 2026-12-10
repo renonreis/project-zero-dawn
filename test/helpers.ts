@@ -1,3 +1,4 @@
+import { loadLevelsFile } from "../src/policy/levels.ts";
 import { loadOwnershipFile } from "../src/policy/ownership.ts";
 import { loadPolicyFile } from "../src/policy/policy.ts";
 
@@ -11,3 +12,5 @@ export const realOwnership = loadOwnershipFile(
 export const fakeGithubToken = `${"gh"}${"p_"}${"a".repeat(24)}`;
 export const fakePrivateKeyHeader = `${"-----BEGIN "}RSA ${"PRIVATE KEY-----"}`;
 export const fakeAnthropicKey = `${"sk-"}${"ant-"}${"b".repeat(24)}`;
+
+export const realLevels = loadLevelsFile(new URL("../policy/levels.json", import.meta.url));

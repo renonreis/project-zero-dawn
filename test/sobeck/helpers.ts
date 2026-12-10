@@ -1,3 +1,4 @@
+import { parseLevels } from "../../src/policy/levels.ts";
 import type { CommitFacts } from "../../src/sobeck/commits.ts";
 import type { GhFile } from "../../src/sobeck/files.ts";
 import type { GithubClient } from "../../src/sobeck/github.ts";
@@ -71,6 +72,7 @@ export function facts(overrides: Partial<PrFacts> = {}): PrFacts {
     defaultBranch: "main",
     headRepo: "renonreis/project-zero-dawn",
     repo: "renonreis/project-zero-dawn",
+    levels: { green: 2, yellow: 2, reasons: [] },
     ...overrides,
   };
 }
@@ -109,4 +111,26 @@ export function fakeClient(routes: Record<string, unknown>): {
     },
   };
   return { client, calls };
+}
+
+// A levels file that grants repo `o/r` green N2 and yellow N2.
+export const testLevels = parseLevels(
+  JSON.stringify({ version: 1, repos: { "o/r": { green: 2, yellow: 2 } } }),
+);
+
+export const WINDOW_START = "2026-01-01T00:00:00Z";
+
+export const eventsPath = (repo: string, page = 1) =>
+  `/repos/${repo}/issues/events?per_page=100&page=${page}`;
+
+// The demotion routes with nothing to find: a levels commit at WINDOW_START, no reverts
+// since, and no label events.
+export function demotionRoutes(repo: string, base = "main"): Record<string, unknown> {
+  return {
+    [`GET /repos/${repo}/commits?path=policy/levels.json&sha=${base}&per_page=1`]: [
+      { sha: "c".repeat(40), commit: { committer: { date: WINDOW_START } } },
+    ],
+    [`GET /repos/${repo}/commits?sha=${base}&since=${encodeURIComponent(WINDOW_START)}`]: [],
+    [`GET ${eventsPath(repo)}`]: [],
+  };
 }

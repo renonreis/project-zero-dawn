@@ -5,7 +5,17 @@ import { run } from "../../src/sobeck/run.ts";
 import { selectSpec } from "../../src/sobeck/thread.ts";
 import { computeVerdict, type PrFacts } from "../../src/sobeck/verdict.ts";
 import { realOwnership, realPolicy } from "../helpers.ts";
-import { BOT, botCommit, type Call, facts, fakeClient, file, HEAD } from "./helpers.ts";
+import {
+  BOT,
+  botCommit,
+  type Call,
+  demotionRoutes,
+  facts,
+  fakeClient,
+  file,
+  HEAD,
+  testLevels,
+} from "./helpers.ts";
 
 const REPO = "o/r";
 const BASE_SHA = "c".repeat(40);
@@ -149,6 +159,7 @@ function routes(opt: Opt = {}): Record<string, unknown> {
     [`GET /repos/${REPO}/commits/${HEAD}`]: { sha: HEAD, files: [{ filename: "src/a.ts" }] },
     [`GET /repos/${REPO}/pulls/7/reviews`]: [],
     [`GET /repos/${REPO}/issues/7/labels`]: [],
+    ...demotionRoutes(REPO),
     [`GET /repos/${REPO}/contents/${SPEC_PATH}?ref=${HEAD}`]: content(
       opt.spec === undefined ? SPEC : opt.spec,
     ),
@@ -170,6 +181,7 @@ async function verdictOf(opt: Opt) {
     payload: { workflow_run: { head_sha: HEAD } },
     policy: realPolicy,
     ownership: realOwnership,
+    levels: testLevels,
     codeOwnersText: "* @renonreis",
   });
   const check = calls
@@ -190,6 +202,7 @@ test("thread run: no spec-shaped Zd-Spec fetches nothing", async () => {
     payload: { workflow_run: { head_sha: HEAD } },
     policy: realPolicy,
     ownership: realOwnership,
+    levels: testLevels,
     codeOwnersText: "* @renonreis",
   });
   assert.deepEqual(fetched(calls), []);
@@ -291,6 +304,7 @@ test("thread run: mixed Zd-Spec across bot commits is red and fetches nothing", 
     payload: { workflow_run: { head_sha: HEAD } },
     policy: realPolicy,
     ownership: realOwnership,
+    levels: testLevels,
     codeOwnersText: "* @renonreis",
   });
   const check = calls.filter((c) => c.method === "POST" && c.path.includes("/check-runs")).pop();
