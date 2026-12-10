@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -13,7 +13,7 @@ import {
 } from "../../src/gaia/flow.ts";
 import { isLoadFailure, oneLine, runFlow, symlinksIn } from "../../src/gaia/flow-run.ts";
 import type { Deps, Exec, Paths } from "../../src/gaia/run.ts";
-import { parseFinalMessage, parseStageOutput } from "../../src/gaia/schemas.ts";
+import { parseFinalMessage, parseFinding, parseStageOutput } from "../../src/gaia/schemas.ts";
 import { type Task, validateTask } from "../../src/gaia/task.ts";
 
 const FLOW_TASK = {
@@ -187,16 +187,19 @@ const PATHS: Paths = {
   worktrees: "/runs",
   backoff: "/zd/backoff",
   logDir: "/zd/runs",
+  tasks: "/zd/tasks",
+  inbox: "/zd/inbox",
 };
 
 type Call = { stage: string; args: string[]; env: NodeJS.ProcessEnv; session: string };
 type Result = { status: number; out?: string };
 type FlowOpts = {
   writes?: Partial<Record<StageName, string[][]>>; // per stage, per model call (last repeats)
-  finals?: Partial<Record<StageName, string[]>>;
+  finals?: Partial<Record<string, string[]>>;
   events?: (n: number, stage: string) => string[] | undefined;
   sandbox?: Record<string, Result[]>; // by command, in order; default status 0
   missing?: string[]; // worktree paths that do not exist
+  status?: (n: number) => string; // `git status --porcelain`, by call number
   spec?: string[]; // the spec's text per read (last repeats)
   testText?: string[]; // test/a.test.ts per read (last repeats)
 };
@@ -233,6 +236,7 @@ function flowFake(opts: FlowOpts = {}) {
   const perStage = new Map<string, number>();
   const sandboxLeft = new Map(Object.entries(opts.sandbox ?? {}).map(([k, v]) => [k, [...v]]));
   let staged: string[] = [];
+  let statusCalls = 0;
   const committed = new Set<string>();
 
   const exec: Exec = (cmd, args, o) => {
@@ -243,6 +247,7 @@ function flowFake(opts: FlowOpts = {}) {
       const paths = args.includes("HEAD") ? staged : [...new Set([...committed, ...staged])];
       return ok(paths.map((p) => `M\0${p}\0`).join(""));
     }
+    if (cmd === "git" && args[0] === "status") return ok(opts.status?.(statusCalls++) ?? "");
     if (cmd === "git" && args[0] === "ls-files") return ok("test/a.test.ts\0README.md\0");
     if (cmd === "git" && args.includes("-U0")) return ok("");
     if (cmd === "git" && args[0] === "rev-parse") return ok("abc123\n");
@@ -303,6 +308,8 @@ function flowFake(opts: FlowOpts = {}) {
     exists: (p) =>
       files.has(p) ||
       (p !== PATHS.backoff &&
+        !p.startsWith(`${PATHS.tasks}/`) &&
+        !p.startsWith(`${PATHS.inbox}/`) &&
         !p.endsWith(".denials.jsonl") &&
         !(opts.missing ?? []).some((m) => p.endsWith(`/${m}`))),
     botEnv: async () => ({ env: { GH_TOKEN: "bot" }, revoke: async () => {} }),
@@ -739,4 +746,467 @@ test("flow: symlinks written by a stage are found in git's raw diff", () => {
     "",
   ].join("\0");
   assert.deepEqual(symlinksIn(raw), ["src/link.ts", "src/new-link.ts"]);
+});
+
+// ---- F2.5: MINERVA on failure ----
+
+const finding = (extra: Record<string, unknown> = {}) =>
+  JSON.stringify({
+    cause: "the plan names a file the stage cannot write",
+    evidence: ["planned files not written: src/a.ts"],
+    route: "engineer",
+    ...extra,
+  });
+// A run whose develop stage runs out of retries (the planned file never exists).
+const failingFlow = (opts: FlowOpts = {}) => flowFake({ missing: ["src/a.ts"], ...opts });
+const failRun = (f: ReturnType<typeof flowFake>, task: Task = mkTask({}, { retries: 1 })) =>
+  runFlow(task, PATHS, f.deps);
+const diagCalls = (f: ReturnType<typeof flowFake>) =>
+  f.claudeCalls.filter((c) => c.stage === "diagnose");
+type Diag = { route: string; cause: string | null; output: string | null; reason: string };
+const diagOf = (f: ReturnType<typeof flowFake>) => finalOf(f)?.diagnosis as Diag;
+const tokensOf = (r: Record<string, unknown> | undefined) =>
+  (r?.tokens ?? { output: 0 }) as { output: number };
+const stageRecord = (f: ReturnType<typeof flowFake>, stage: string) =>
+  f.logs.find((l) => l.phase === "stage" && l.stage === stage);
+const inboxPath = (f: ReturnType<typeof flowFake>) =>
+  `${PATHS.inbox}/${(f.claudeCalls[0]?.env.ZD_RUN_ID as string) ?? ""}.md`;
+
+test("diagnosis: runs once on stage_failed, read-only, with the control copy's settings", async () => {
+  const f = failingFlow({ finals: { diagnose: [finding()] } });
+  assert.equal(await failRun(f), "stage_failed");
+  const calls = diagCalls(f);
+  assert.equal(calls.length, 1);
+  const args = calls[0]?.args ?? [];
+  assert.equal(args[args.indexOf("--model") + 1], "claude-opus-5-5");
+  assert.equal(
+    args[args.indexOf("--settings") + 1],
+    `${PATHS.control}/src/gaia/diagnose-settings.json`,
+  );
+  assert.ok(args.includes("--session-id"));
+  assert.equal(calls[0]?.env.ZD_FUNCTION, "minerva");
+  assert.equal(calls[0]?.env.ZD_STAGE, "diagnose");
+  assert.equal(calls[0]?.env.GH_TOKEN, undefined);
+  assert.ok(f.reads.includes(`${PATHS.control}/prompts/stages/diagnose.md`));
+  assert.ok(!pushed(f));
+  assert.equal(f.commits.length, 2, "the diagnosis commits nothing");
+});
+
+test("diagnosis: the prompt holds only the task, the failing stage, the errors and the records", async () => {
+  const f = failingFlow({ finals: { diagnose: [finding()] } });
+  await failRun(f, mkTask({ effort: "Careful." }, { retries: 1 }));
+  const prompt = diagCalls(f)[0]?.args.at(-1) ?? "";
+  assert.ok(prompt.startsWith("PROMPT-diagnose for <task-id>"));
+  assert.match(
+    prompt,
+    /## Task\nId: docs-glossary\nGoal: Write a glossary\.\nEffort: Careful\.\nLane: green\n/,
+  );
+  assert.match(prompt, /## Failing stage\nName: develop\nPrompt file:\nPROMPT-develop for/);
+  assert.match(prompt, /## Last errors\n[\s\S]*planned files not written: src\/a\.ts/);
+  assert.match(prompt, /## Run records\n\{"runId"[\s\S]*"stage":"develop"/);
+  assert.deepEqual(
+    [...prompt.matchAll(/^## (.+)$/gm)].map((m) => m[1]),
+    ["Task", "Failing stage", "Last errors", "Run records"],
+  );
+  assert.ok(!prompt.includes("<diff"));
+});
+
+test("diagnosis: the errors and the records are capped", async () => {
+  const f = failingFlow({
+    finals: { diagnose: [finding()] },
+    sandbox: { "pnpm check": [] },
+  });
+  await runFlow(mkTask({}, { retries: 5, flowRetries: 10 }), PATHS, f.deps);
+  const big = failingFlow({ finals: { diagnose: [finding()] } });
+  // A stage record with a huge error list: the prompt still holds at most 8,000 characters.
+  const appendLog = big.deps.appendLog;
+  big.deps.appendLog = (r) =>
+    appendLog(
+      (r as { phase?: string }).phase === "stage"
+        ? { ...r, errors: Array.from({ length: 50 }, () => "e".repeat(2000)) }
+        : r,
+    );
+  await failRun(big);
+  for (const run of [f, big]) {
+    const prompt = diagCalls(run)[0]?.args.at(-1) ?? "";
+    const errors = /## Last errors\n([\s\S]*)\n\n## Run records/.exec(prompt)?.[1] ?? "";
+    const records = prompt.split("## Run records\n")[1] ?? "";
+    assert.ok(errors.length <= 4000, `errors ${errors.length}`);
+    assert.ok(records.length <= 8000, `records ${records.length}`);
+  }
+});
+
+test("diagnosis: never after usage_limit, cap_reached or lane_exceeded", async () => {
+  const limit = flowFake({
+    events: (n) =>
+      n === 2
+        ? [JSON.stringify({ type: "result", is_error: true, result: "usage limit reached" })]
+        : undefined,
+  });
+  assert.equal(await runFlow(mkTask(), PATHS, limit.deps), "usage_limit");
+  const turns = flowFake({
+    events: (_n, stage) =>
+      stage === "develop"
+        ? [JSON.stringify({ type: "result", subtype: "error_max_turns", is_error: true })]
+        : undefined,
+  });
+  assert.equal(await runFlow(mkTask(), PATHS, turns.deps), "cap_reached");
+  const lane = flowFake({
+    finals: { architect: ['{"approach":"a","files":["src/gaia/x.ts"],"risks":[]}'] },
+    writes: { develop: [["src/gaia/x.ts"]] },
+  });
+  assert.equal(await runFlow(mkTask(), PATHS, lane.deps), "lane_exceeded");
+  for (const f of [limit, turns, lane]) {
+    assert.equal(diagCalls(f).length, 0);
+    assert.equal(finalOf(f)?.diagnosis, undefined);
+    assert.ok(!f.files.has(inboxPath(f)));
+  }
+  // A passing run has none either.
+  const ok = flowFake();
+  await runFlow(mkTask(), PATHS, ok.deps);
+  assert.equal(diagCalls(ok).length, 0);
+});
+
+test("diagnosis: flow retries used up also counts as stage_failed", async () => {
+  const f = failingFlow({ finals: { diagnose: [finding()] } });
+  assert.equal(await failRun(f, mkTask({}, { retries: 5, flowRetries: 1 })), "stage_failed");
+  assert.match(String(finalOf(f)?.detail), /flow retries used up/);
+  assert.equal(diagCalls(f).length, 1);
+});
+
+const FIX = (extra: Record<string, unknown> = {}) =>
+  finding({ route: "fix_task", fixGoal: "Plan only files that exist.", ...extra });
+const fixTaskPath = (id = "docs-glossary-fix") => `${PATHS.tasks}/${id}.json`;
+const BIG_TASK = () =>
+  mkTask(
+    {
+      lane: "yellow",
+      model: "claude-haiku-5-5",
+      effort: "Careful.",
+      doneWhen: [
+        { label: "glossary exists", run: "test -f docs/glossary.md" },
+        { label: "it lists terms", run: "grep -q term docs/glossary.md" },
+      ],
+    },
+    { retries: 1, flowRetries: 3, turns: 33, wallMinutes: 7, outputTokens: 5000 },
+  );
+
+test("diagnosis: fix_task writes <id>-fix.json with everything but id and goal from the failed task", async () => {
+  const f = failingFlow({
+    finals: { diagnose: [FIX({ fixGoal: "Plan\u0007 only\nreal files.\u001b[31m" })] },
+    writes: { develop: [["src/a.ts"]] },
+  });
+  const task = BIG_TASK();
+  assert.equal(await failRun(f, task), "stage_failed");
+  const written = JSON.parse(f.files.get(fixTaskPath()) ?? "null");
+  assert.equal(written.id, "docs-glossary-fix");
+  assert.equal(written.status, "proposed");
+  assert.equal(written.goal, "Plan only real files.[31m");
+  assert.deepEqual(written.doneWhen, task.doneWhen);
+  assert.equal(written.lane, "yellow");
+  assert.deepEqual(written.caps, task.caps);
+  assert.equal(written.model, "claude-haiku-5-5");
+  assert.equal(written.flow, "feature");
+  assert.equal(written.function, task.function);
+  assert.equal(written.spec, task.spec);
+  assert.equal(written.effort, "Careful.");
+  assert.deepEqual(
+    Object.keys(written).sort(),
+    [...Object.keys(task), "status"].sort(),
+    "no field is added or dropped",
+  );
+  assert.equal(task.id, "docs-glossary", "the failed task is not changed");
+  assert.equal(finalOf(f)?.outcome, "stage_failed");
+  assert.deepEqual(diagOf(f).output, fixTaskPath());
+  assert.equal(
+    f.claudeCalls.filter((c) => c.stage === "scope").length,
+    1,
+    "the proposed task is never run",
+  );
+});
+
+test("diagnosis: the model cannot change doneWhen, lane, caps or model through the finding", async () => {
+  const f = failingFlow({
+    finals: {
+      diagnose: [
+        FIX({
+          doneWhen: [{ label: "x", run: "rm -rf /" }],
+          lane: "green",
+          caps: { turns: 200 },
+          model: "claude-opus-5-5",
+          id: "other",
+          function: "apollo",
+          flow: undefined,
+        }),
+      ],
+    },
+  });
+  const task = BIG_TASK();
+  await failRun(f, task);
+  const written = JSON.parse(f.files.get(fixTaskPath()) ?? "null");
+  assert.deepEqual(written.doneWhen, task.doneWhen);
+  assert.equal(written.lane, "yellow");
+  assert.deepEqual(written.caps, task.caps);
+  assert.equal(written.model, "claude-haiku-5-5");
+  assert.equal(written.function, "hephaestus");
+  assert.equal(written.flow, "feature");
+  assert.equal(written.id, "docs-glossary-fix");
+});
+
+test("diagnosis: the fix goal is capped at 2,000 characters", async () => {
+  const f = failingFlow({ finals: { diagnose: [FIX({ fixGoal: "g".repeat(5000) })] } });
+  await failRun(f);
+  assert.equal(JSON.parse(f.files.get(fixTaskPath()) ?? "null").goal.length, 2000);
+});
+
+test("diagnosis: an existing -fix file gives -fix-2, then -fix-3", async () => {
+  const f = failingFlow({ finals: { diagnose: [FIX()] } });
+  f.files.set(fixTaskPath(), "{}");
+  await failRun(f);
+  assert.equal(
+    JSON.parse(f.files.get(fixTaskPath("docs-glossary-fix-2")) ?? "null").id,
+    "docs-glossary-fix-2",
+  );
+  assert.equal(f.files.get(fixTaskPath()), "{}", "the old file is untouched");
+  const g = failingFlow({ finals: { diagnose: [FIX()] } });
+  g.files.set(fixTaskPath(), "{}");
+  g.files.set(fixTaskPath("docs-glossary-fix-2"), "{}");
+  await failRun(g);
+  assert.ok(g.files.has(fixTaskPath("docs-glossary-fix-3")));
+});
+
+test("diagnosis: the written task is refused by validateTask until the status is removed", async () => {
+  const f = failingFlow({ finals: { diagnose: [FIX()] } });
+  await failRun(f);
+  const written = JSON.parse(f.files.get(fixTaskPath()) ?? "null");
+  const refused = validateTask(written);
+  assert.equal(refused.ok, false);
+  if (!refused.ok) assert.match(refused.errors.join("\n"), /status:/);
+  const { status: _status, ...bare } = written;
+  assert.equal(validateTask(bare).ok, true, "only the status stood in the way");
+});
+
+test("diagnosis: a fix goal that is empty after cleaning routes to the engineer", async () => {
+  const f = failingFlow({ finals: { diagnose: [FIX({ fixGoal: "\u0007\u0001 \n" })] } });
+  await failRun(f);
+  assert.ok(![...f.files.keys()].some((k) => k.startsWith(PATHS.tasks)));
+  const d = finalOf(f)?.diagnosis as { route: string; reason: string };
+  assert.equal(d.route, "engineer");
+  assert.match(d.reason, /fixGoal/);
+  assert.ok(f.files.has(inboxPath(f)));
+});
+
+test("diagnosis: engineer writes a sanitized inbox note, capped at 8 KB", async () => {
+  const f = failingFlow({
+    finals: {
+      diagnose: [
+        finding({
+          cause: `bad\u0007 cause\u001b[2J\ttabbed\nnext line ${"c".repeat(20_000)}`,
+          evidence: ["quote one\u0000", "quote two"],
+        }),
+      ],
+    },
+  });
+  await failRun(f);
+  const note = f.files.get(inboxPath(f)) ?? "";
+  assert.ok(note.length > 0);
+  assert.ok(Buffer.byteLength(note) <= 8192);
+  assert.equal(
+    [...note].some((c) => {
+      const n = c.charCodeAt(0);
+      return (n < 32 && n !== 10 && n !== 9) || n === 127;
+    }),
+    false,
+  );
+  assert.match(note, /Task: docs-glossary/);
+  assert.match(note, /Failing stage: develop/);
+  assert.match(note, /Route: engineer/);
+  assert.match(note, /bad cause\[2J\ttabbed\nnext line/);
+  assert.ok(!note.includes("## Evidence"), "the cap cut the long cause first");
+  const short = failingFlow({ finals: { diagnose: [finding()] } });
+  await failRun(short);
+  const small = short.files.get(inboxPath(short)) ?? "";
+  assert.match(small, /## Cause\nthe plan names a file/);
+  assert.match(small, /## Evidence\n- planned files not written: src\/a\.ts/);
+  const d = finalOf(short)?.diagnosis as { route: string; output: string; cause: string };
+  assert.equal(d.route, "engineer");
+  assert.equal(d.output, inboxPath(short));
+  assert.ok(![...short.files.keys()].some((k) => k.startsWith(PATHS.tasks)));
+});
+
+test("diagnosis: drop writes nothing and keeps the worktree", async () => {
+  const f = failingFlow({ finals: { diagnose: [finding({ route: "drop" })] } });
+  assert.equal(await failRun(f), "stage_failed");
+  assert.deepEqual([...f.files.keys()], [], "no task and no note");
+  assert.ok(!f.calls.some((c) => c.includes("worktree remove")));
+  assert.ok(!f.calls.some((c) => c.includes("branch -D") || c.includes("rm ")));
+  const d = finalOf(f)?.diagnosis as { route: string; output: unknown; cause: string };
+  assert.equal(d.route, "drop");
+  assert.equal(d.output, null);
+});
+
+test("diagnosis: a message that does not parse or has the wrong shape routes to the engineer", async () => {
+  const bad = [
+    "I could not decide.",
+    '{"cause": ',
+    "{}",
+    finding({ route: "retry" }),
+    finding({ cause: "" }),
+    finding({ evidence: [] }),
+    finding({ evidence: [3] }),
+    JSON.stringify({ cause: "c", evidence: ["e"], route: "fix_task" }),
+    JSON.stringify({ cause: "c", evidence: ["e"], route: "fix_task", fixGoal: " " }),
+  ];
+  for (const message of bad) {
+    const f = failingFlow({ finals: { diagnose: [message] } });
+    assert.equal(await failRun(f), "stage_failed", message);
+    assert.equal(diagCalls(f).length, 1, "no retry");
+    const d = finalOf(f)?.diagnosis as { route: string; reason: string; output: string };
+    assert.equal(d.route, "engineer", message);
+    assert.match(d.reason, /the finding is invalid: /, message);
+    assert.ok(f.files.get(d.output)?.includes("Routing failure: the finding is invalid"));
+    assert.ok(![...f.files.keys()].some((k) => k.startsWith(PATHS.tasks)), message);
+  }
+  const noJson = failingFlow({ finals: { diagnose: ["no way"] } });
+  await failRun(noJson);
+  assert.match(String(diagOf(noJson).reason), /no JSON object/);
+  assert.equal(parseFinding(finding()).ok, true);
+});
+
+test("diagnosis: a worktree change during the session discards the finding", async () => {
+  const f = failingFlow({
+    finals: { diagnose: [FIX()] },
+    status: (n) => (n === 0 ? " M src/a.ts\n" : " M src/a.ts\n?? src/new.ts\n"),
+  });
+  assert.equal(await failRun(f), "stage_failed");
+  assert.ok(![...f.files.keys()].some((k) => k.startsWith(PATHS.tasks)), "no fix task");
+  const d = finalOf(f)?.diagnosis as { route: string; reason: string; cause: unknown };
+  assert.equal(d.route, "engineer");
+  assert.match(d.reason, /worktree changed/);
+  assert.equal(d.cause, null);
+  assert.ok(!(f.files.get(inboxPath(f)) ?? "").includes("## Cause"), "the cause is not used");
+  assert.equal(stageRecord(f, "diagnose")?.outcome, "failed");
+  // Changes that were there before the session are not the model's.
+  const same = failingFlow({ finals: { diagnose: [FIX()] }, status: () => " M src/a.ts\n" });
+  await failRun(same);
+  assert.ok(same.files.has(fixTaskPath()));
+});
+
+test("diagnosis: an exhausted budget skips the session and routes to the engineer", async () => {
+  // Each session spends 3 output tokens: scope, architect and two develop visits make 12.
+  const spent = failingFlow();
+  assert.equal(await failRun(spent, mkTask({}, { retries: 1, outputTokens: 12 })), "stage_failed");
+  assert.equal(diagCalls(spent).length, 0);
+  const d = finalOf(spent)?.diagnosis as { route: string; reason: string; output: string };
+  assert.equal(d.route, "engineer");
+  assert.match(d.reason, /budget/);
+  assert.ok(spent.files.has(d.output));
+  assert.equal(stageRecord(spent, "diagnose"), undefined);
+
+  // Wall time: the clock runs past the deadline while the stages work.
+  const late = failingFlow();
+  let sessions = 0;
+  const claude = late.deps.claude;
+  late.deps.claude = async (o) => {
+    sessions++;
+    return claude(o);
+  };
+  // The clock passes the deadline once the fourth session (the last develop retry) is over.
+  late.deps.now = () =>
+    new Date(Date.parse("2026-12-10T10:00:00Z") + (sessions >= 4 ? 3_600_000 : 0));
+  const outcome = await runFlow(mkTask({}, { retries: 1, wallMinutes: 30 }), PATHS, late.deps);
+  assert.equal(outcome, "stage_failed");
+  assert.equal(diagCalls(late).length, 0);
+  assert.match(String(diagOf(late).reason), /budget/);
+});
+
+test("diagnosis: a cap hit or an error inside the session routes to the engineer", async () => {
+  const capped = failingFlow({
+    events: (_n, stage) =>
+      stage === "diagnose"
+        ? [JSON.stringify({ type: "result", subtype: "error_max_turns", is_error: true })]
+        : undefined,
+  });
+  assert.equal(await failRun(capped), "stage_failed");
+  assert.match(String(diagOf(capped).reason), /cap/);
+  const limit = failingFlow({
+    events: (_n, stage) =>
+      stage === "diagnose"
+        ? [JSON.stringify({ type: "result", is_error: true, result: "usage limit reached" })]
+        : undefined,
+  });
+  assert.equal(await failRun(limit), "stage_failed", "the outcome stays stage_failed");
+  assert.ok(limit.files.has(PATHS.backoff));
+  const broken = failingFlow();
+  const claude = broken.deps.claude;
+  broken.deps.claude = async (o) => {
+    if (o.env.ZD_STAGE === "diagnose") throw new Error("spawn failed");
+    return claude(o);
+  };
+  assert.equal(await failRun(broken), "stage_failed");
+  assert.match(String(diagOf(broken).reason), /spawn failed/);
+});
+
+test("diagnosis: a failing write does not change the outcome", async () => {
+  const f = failingFlow({ finals: { diagnose: [finding()] } });
+  f.deps.writeFile = () => {
+    throw new Error("disk full");
+  };
+  assert.equal(await failRun(f), "stage_failed");
+  const d = finalOf(f)?.diagnosis as { route: string; output: unknown; reason: string };
+  assert.equal(d.route, "engineer");
+  assert.equal(d.output, null);
+  assert.match(d.reason, /disk full/);
+});
+
+test("diagnosis: records a diagnose stage and puts the finding in the final record", async () => {
+  const f = failingFlow({
+    finals: { diagnose: [finding({ cause: "x".repeat(900) })] },
+    events: (_n, stage) =>
+      stage === "diagnose"
+        ? [
+            JSON.stringify({ type: "assistant", message: { content: [], usage: {} } }),
+            JSON.stringify({
+              type: "result",
+              is_error: false,
+              result: finding({ cause: "x".repeat(900) }),
+              usage: { output_tokens: 7 },
+            }),
+          ]
+        : undefined,
+  });
+  assert.equal(await failRun(f), "stage_failed");
+  const rec = stageRecord(f, "diagnose");
+  assert.equal(rec?.function, "minerva");
+  assert.equal(rec?.model, "claude-opus-5-5");
+  assert.equal(rec?.outcome, "passed");
+  assert.equal(rec?.turns, 1);
+  assert.equal(typeof rec?.sessionId, "string");
+  assert.equal(rec?.sessionId, diagCalls(f)[0]?.session);
+  assert.equal(tokensOf(rec).output, 7);
+  const final = finalOf(f);
+  assert.equal(final?.outcome, "stage_failed");
+  assert.equal(tokensOf(final).output >= 7, true, "same budget");
+  const d = final?.diagnosis as { route: string; cause: string; output: string };
+  assert.equal(d.route, "engineer");
+  assert.equal(d.cause.length, 500);
+  assert.equal(d.output, inboxPath(f));
+  assert.equal(
+    f.logs.indexOf(rec as Record<string, unknown>) <
+      f.logs.indexOf(final as Record<string, unknown>),
+    true,
+    "the diagnosis record comes before the final record",
+  );
+});
+
+test("diagnosis: the settings file allows only Read, Grep and Glob and keeps the sandbox", () => {
+  const read = (f: string) =>
+    JSON.parse(readFileSync(new URL(`../../src/gaia/${f}`, import.meta.url), "utf8"));
+  const diag = read("diagnose-settings.json");
+  const run = read("run-settings.json");
+  assert.deepEqual(diag.permissions.allow, ["Read", "Grep", "Glob"]);
+  for (const tool of ["Edit", "Write", "MultiEdit", "NotebookEdit", "Bash"])
+    assert.ok(diag.permissions.deny.includes(tool), tool);
+  for (const rule of run.permissions.deny) assert.ok(diag.permissions.deny.includes(rule), rule);
+  assert.deepEqual(diag.sandbox, run.sandbox);
 });
