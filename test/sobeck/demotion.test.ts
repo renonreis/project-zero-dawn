@@ -289,6 +289,11 @@ async function read(extra: Record<string, unknown>) {
   const { client } = fakeClient({ ...demotionRoutes(REPO), ...extra });
   return readDemotions(client, REPO, "main", OWNERS);
 }
+// The reverting commit has no `checks` verdict yet, which the main-break signal skips.
+const noMainRun = {
+  [`GET /repos/${REPO}/actions/workflows/checks.yml/runs?branch=main&event=push&created=>=2025-12-31&per_page=100&page=1`]:
+    { workflow_runs: [] },
+};
 const revertsSince = `GET /repos/${REPO}/commits?sha=main&since=${encodeURIComponent(WINDOW_START)}`;
 
 test("read: an empty repo gives no demotion", async () => {
@@ -307,6 +312,7 @@ test("read: a revert commit since the window start takes its lane from the check
         },
       },
     ],
+    ...noMainRun,
     [`GET /repos/${REPO}/commits/${target}/pulls`]: [
       { number: 9, merged_at: AFTER, head: { sha: sha("9") }, labels: [{ name: "lane:red" }] },
     ],
@@ -325,6 +331,7 @@ test("read: a revert whose SHA maps to no PR fails closed", async () => {
         commit: { message: `This reverts commit ${target}.`, committer: { date: AFTER } },
       },
     ],
+    ...noMainRun,
     [`GET /repos/${REPO}/commits/${target}/pulls`]: [],
   });
   assert.equal(r.ok, false);
