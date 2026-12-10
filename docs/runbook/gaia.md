@@ -82,6 +82,8 @@ pnpm gaia review --pr <n> [--again]
 This runs the cross-model review (F4.1) of an open PR on `main`. The contrasting model of each commit's author reads the diff and answers with findings. GAIA posts one commit status per reviewer on the head SHA (`review/opus`, `review/sonnet`) as the bot, and one PR comment with the findings. Any `high` finding blocks, and so does a review that is missing or invalid.
 
 - A reviewer that already has a bot status on the head SHA is skipped. `--again` runs it once more and rewrites the comment. Only you start `--again`: each attempt costs quota and shows in the metrics.
+- Right after a push, GitHub can show the new head before it can be fetched. The review then waits 5 seconds and reads the PR once more. If the head still differs, it stops and posts nothing: run it again a little later.
+- If the caller's budget runs out mid-review (a GAIA run or the night loop), no status is posted, so the next night reviews the PR again. A review that hits its own caps posts `failure`.
 - A PR with a symlink is not reviewed; the status is `failure`.
 - A usage limit posts no status, so a later review can still run. Any other incomplete review posts `failure`.
 - If the PR head moves during the review, nothing is posted. Run it again.
