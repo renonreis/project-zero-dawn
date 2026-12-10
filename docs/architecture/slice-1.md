@@ -94,7 +94,7 @@ The job's `GITHUB_TOKEN` has `contents: write` (needed to enable auto-merge), `p
 
 ### The `sobeck` check
 
-SOBECK keeps exactly one check run named `sobeck` per head SHA, through the Checks API. It creates the run on the first evaluation and updates it by id on every re-check. The required check is this run, not the job. A held PR gets the conclusion `action_required`, which still blocks a required check but reads as "waiting for the engineer". A gate error gets `failure`, so a crash fails closed. **Confirmed live (2026-12-09, PRs #7 to #11):** GitHub resolves the required check from this single updated run. On #8, an approval moved it from held to "red: cleared" in place, and the PR became mergeable.
+SOBECK posts a **new** check run named `sobeck` on every evaluation, through the Checks API, and GitHub reads the latest one. (Until 2026-12-10 it updated one run by id. That broke when `checks` ran again on the same commit: GitHub started a new check suite and ignored the run left in the old one, so the required `sobeck` check went missing and PR #29 stayed blocked.) The required check is this run, not the job. A held PR gets the conclusion `action_required`, which still blocks a required check but reads as "waiting for the engineer". A gate error gets `failure`, so a crash fails closed. **Confirmed live (2026-12-09, PRs #7 to #11):** GitHub resolves the required check from this single updated run. On #8, an approval moved it from held to "red: cleared" in place, and the PR became mergeable.
 
 ### Verdict
 
@@ -124,7 +124,7 @@ A Sonnet review of SOBECK found two blocking gaps and several smaller ones. The 
 - **A PR whose base is not the default branch is red.**
 - **One check run serves every PR with the same head SHA.** When several open PRs share a head, SOBECK holds all of them.
 - **Each run first marks the check "evaluating"** (Action required), so a stale success cannot outlive an outage or a revoked approval. Before writing a verdict, it re-reads the PR. If the head moved while judging, it writes nothing: the new head gets its own run.
-- **SOBECK writes only to check runs it owns.** It marks them with `external_id: sobeck-gate` and only touches runs from `github-actions` that carry that id. A run named `sobeck` from anywhere else is never reused.
+- **SOBECK marks its check runs** with `external_id: sobeck-gate`, and it never reuses a run, its own or another's (see "The `sobeck` check").
 - **More red paths:** `.tool-versions`, `.gitmodules`, `.mcp.json`, `**/CLAUDE.local.md` and `.husky/**`.
 - **Stricter workflow tests:** no event data in a run step, env or input (script injection), no checkout of another repository, and exactly three write scopes on the gate job.
 

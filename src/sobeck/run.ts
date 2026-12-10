@@ -25,8 +25,6 @@ type GhPull = {
   user: { login: string };
 };
 
-type CheckRun = { id: number; external_id?: string | null; app?: { slug?: string } | null };
-
 // Marks the check runs this gate owns, so a run named `sobeck` from another source is
 // never mistaken for ours.
 const EXTERNAL_ID = "sobeck-gate";
@@ -57,31 +55,19 @@ async function writeCheck(
 ): Promise<void> {
   const output = { title, summary: summary.slice(0, 60000) };
   const details = detailsUrl === undefined ? {} : { details_url: detailsUrl };
-  const existing = await client.rest<{ check_runs?: CheckRun[] }>(
-    "GET",
-    `/repos/${repo}/commits/${headSha}/check-runs?check_name=${CHECK_NAME}`,
-  );
-  const found = existing?.check_runs?.find(
-    (r) => r.external_id === EXTERNAL_ID && r.app?.slug === "github-actions",
-  );
-  if (found) {
-    await client.rest("PATCH", `/repos/${repo}/check-runs/${found.id}`, {
-      status: "completed",
-      conclusion,
-      output,
-      ...details,
-    });
-  } else {
-    await client.rest("POST", `/repos/${repo}/check-runs`, {
-      name: CHECK_NAME,
-      external_id: EXTERNAL_ID,
-      head_sha: headSha,
-      status: "completed",
-      conclusion,
-      output,
-      ...details,
-    });
-  }
+  // Always a new run. A run is tied to the check suite that was current when it was
+  // created; when `checks` runs again on the same commit (a push, or an edit of the
+  // PR), GitHub starts a new suite and ignores runs in the old one. Reusing an old run
+  // would leave the required `sobeck` check missing. GitHub reads the latest run.
+  await client.rest("POST", `/repos/${repo}/check-runs`, {
+    name: CHECK_NAME,
+    external_id: EXTERNAL_ID,
+    head_sha: headSha,
+    status: "completed",
+    conclusion,
+    output,
+    ...details,
+  });
 }
 
 async function syncLabels(
