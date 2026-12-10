@@ -723,3 +723,21 @@ test("routing: the shipped file routes both reviewers; each key is required", ()
     assert.equal(parseRouting(JSON.stringify(data)).ok, false, key);
   }
 });
+
+test("review: the session prompt is the control prompt, the PR, the lanes, the specs and the diff", async () => {
+  const f = fake();
+  await go(f);
+  const prompt = f.sessions[0]?.args.at(-1) ?? "";
+  assert.ok(
+    prompt.startsWith(
+      `REVIEW-PROMPT\n\n## Pull request\nNumber: 5\nHead: ${HEAD}\n\n## Lanes\n<lanes>\nOverall lane: `,
+    ),
+  );
+  assert.ok(prompt.includes("src/a.ts: "));
+  assert.ok(
+    prompt.includes(
+      '\n\n## Spec\n<spec path="s">\nSPEC-TEXT\n</spec>\n\n## Diff\n<diff>\nDIFF-TEXT\n</diff>',
+    ),
+  );
+  assert.ok(prompt.endsWith("</diff>"));
+});
