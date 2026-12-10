@@ -1,4 +1,20 @@
 {
   "version": 1,
-  "evals": {}
+  "evals": {
+    "eval-clamp": {
+      "passed": true,
+      "retries": 0,
+      "outputTokens": 4634
+    },
+    "eval-parse-duration": {
+      "passed": true,
+      "retries": 0,
+      "outputTokens": 4515
+    },
+    "eval-slugify": {
+      "passed": true,
+      "retries": 1,
+      "outputTokens": 5211
+    }
+  }
 }
