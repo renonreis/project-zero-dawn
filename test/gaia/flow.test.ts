@@ -1523,6 +1523,8 @@ const ROUTE = (over: Record<string, string> = {}) =>
       test: "claude-sonnet-5-5",
       document: "claude-haiku-5-5",
       diagnose: "claude-opus-5-5",
+      "review-opus": "claude-opus-5-5",
+      "review-sonnet": "claude-sonnet-5-5",
       ...over,
     },
   });
@@ -1536,6 +1538,8 @@ test("routing: the shipped file is valid and holds the current models", () => {
     "develop",
     "diagnose",
     "document",
+    "review-opus",
+    "review-sonnet",
     "scope",
     "test",
   ]);
