@@ -21,6 +21,10 @@ export type PrFacts = {
   codeOwners: string[];
   botLogin: string;
   policy: PolicyLoad;
+  baseRef: string; // the PR's base branch
+  defaultBranch: string;
+  headRepo: string; // owner/name the head branch lives in (differs for forks)
+  repo: string; // this repo, owner/name
 };
 
 export type PerFile = { path: string; lane: Lane; reason: string };
@@ -111,14 +115,31 @@ function judge(facts: PrFacts): Verdict {
     reasons.push(`bot branch "${facts.headBranch}" does not match zd/<function>/<slug>`);
   }
 
+  if (facts.baseRef !== facts.defaultBranch) {
+    raise("red");
+    reasons.push(`base "${facts.baseRef}" is not the default branch "${facts.defaultBranch}"`);
+  }
+
+  // Green clears alone only for a trusted author on a branch of this repo: the bot or
+  // a code owner. A green PR from anyone else (a fork, an outside account) needs a
+  // code-owner approval, like any other lane. The lane itself stays as judged.
+  const author = facts.author.toLowerCase();
+  const trusted =
+    facts.headRepo.toLowerCase() === facts.repo.toLowerCase() &&
+    (author === facts.botLogin.toLowerCase() ||
+      facts.codeOwners.some((o) => o.toLowerCase() === author));
+
+  const judged: Lane = lane as Lane; // `lane` changes inside raise(); TS cannot see it
   let cleared: boolean;
-  if (lane === "green") {
+  if (judged === "green" && trusted) {
     cleared = true;
     reasons.push("green: no approval needed");
-  } else if (lane === "yellow" && YELLOW_LEVEL >= YELLOW_AUTO_LEVEL) {
+  } else if (judged === "yellow" && YELLOW_LEVEL >= YELLOW_AUTO_LEVEL) {
     cleared = true;
     reasons.push("yellow: cleared by its autonomy level");
   } else {
+    if (judged === "green")
+      reasons.push("green from an untrusted author or a fork: needs approval");
     const approval = codeOwnerApproval(facts.reviews, facts.headSha, facts.codeOwners);
     cleared = approval.approved;
     reasons.push(

@@ -25,6 +25,11 @@ biome.json* @renonreis
 .nvmrc @renonreis
 .node-version @renonreis
 .gitattributes @renonreis
+.tool-versions @renonreis
+.gitmodules @renonreis
+.mcp.json @renonreis
+**/CLAUDE.local.md @renonreis
+.husky/** @renonreis
 **/auth/** @renonreis
 **/billing/** @renonreis
 **/migrations/** @renonreis

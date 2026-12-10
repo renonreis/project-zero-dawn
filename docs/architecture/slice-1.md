@@ -55,7 +55,7 @@ The package manager is pnpm, pinned in `packageManager`. `pnpm-workspace.yaml` r
       "paths": ["policy/**", "src/policy/**", "src/sobeck/**", "src/hooks/**", "src/githooks/**", "src/gaia/**", "src/ruleset/**",
                 "githooks/**", "**/.claude/**", ".github/**", "**/AGENTS.md", "**/CLAUDE.md",
                 "package.json", "package-lock.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".pnpmfile.*", "tsconfig*.json", "biome.json*", ".npmrc", ".nvmrc",
-                ".node-version", ".gitattributes",
+                ".node-version", ".gitattributes", ".tool-versions", ".gitmodules", ".mcp.json", "**/CLAUDE.local.md", ".husky/**",
                 "**/auth/**", "**/billing/**", "**/migrations/**", "**/secrets/**", "**/.env*"],
       "content": ["-----BEGIN [A-Z ]*PRIVATE KEY-----", "gh[pousr]_[A-Za-z0-9]{20,}", "github_pat_[A-Za-z0-9_]{20,}", "sk-ant-[A-Za-z0-9-]{20,}"]
     },
@@ -115,6 +115,18 @@ SOBECK keeps exactly one check run named `sobeck` per head SHA, through the Chec
 GitHub checks that identity on its server, so the bot cannot fake it (D5). A later `CHANGES_REQUESTED` from the same reviewer cancels the approval.
 
 The engineer cannot approve their own PRs. Their red PRs fail the check and merge through the bypass from A9.
+
+### Hardening after the cross-model review (2026-12-10)
+
+A Sonnet review of SOBECK found two blocking gaps and several smaller ones. The gate now enforces these rules:
+
+- **Green clears alone only for a trusted author on a branch of this repo.** A trusted author is the bot or a code owner. A green PR from a fork or from any other account keeps its lane but needs a code-owner approval.
+- **A PR whose base is not the default branch is red.**
+- **One check run serves every PR with the same head SHA.** When several open PRs share a head, SOBECK holds all of them.
+- **Each run first marks the check "evaluating"** (Action required), so a stale success cannot outlive an outage or a revoked approval. Before writing a verdict, it re-reads the PR. If the head moved while judging, it writes nothing: the new head gets its own run.
+- **SOBECK writes only to check runs it owns.** It marks them with `external_id: sobeck-gate` and only touches runs from `github-actions` that carry that id. A run named `sobeck` from anywhere else is never reused.
+- **More red paths:** `.tool-versions`, `.gitmodules`, `.mcp.json`, `**/CLAUDE.local.md` and `.husky/**`.
+- **Stricter workflow tests:** no event data in a run step, env or input (script injection), no checkout of another repository, and exactly three write scopes on the gate job.
 
 ### Re-check after a review
 

@@ -169,3 +169,26 @@ test("verdict: malformed input fails closed instead of throwing", () => {
   assert.equal(v.cleared, false);
   assert.equal(HEAD.length, 40);
 });
+
+test("verdict: a PR into a branch other than the default is red and held", () => {
+  const v = computeVerdict(facts({ baseRef: "zd/apollo/base2" }));
+  assert.equal(v.lane, "red");
+  assert.equal(v.cleared, false);
+});
+
+test("verdict: a green PR from a fork or an outside author needs approval", () => {
+  const fork = computeVerdict(facts({ headRepo: "stranger/project-zero-dawn" }));
+  assert.equal(fork.lane, "green");
+  assert.equal(fork.cleared, false);
+  const outsider = computeVerdict(facts({ author: "stranger" }));
+  assert.equal(outsider.cleared, false);
+  const approved = computeVerdict(
+    facts({ author: "stranger", reviews: [review(OWNER, "APPROVED")] }),
+  );
+  assert.equal(approved.cleared, true);
+});
+
+test("verdict: the bot and code owners clear green on their own branches", () => {
+  assert.equal(computeVerdict(facts({ author: BOT })).cleared, true);
+  assert.equal(computeVerdict(facts({ author: OWNER })).cleared, true);
+});

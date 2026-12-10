@@ -63,3 +63,33 @@ test("workflows: the review relay has no permissions", () => {
   assert.match(relay.text, /^permissions:\s*\{\}/m);
   assert.doesNotMatch(relay.text, /uses:/);
 });
+
+test("workflows: event data reaches no run step, env or input (script injection)", () => {
+  for (const { name, text } of workflows) {
+    for (const line of text.split("\n")) {
+      const t = line.trim();
+      if (t.startsWith("#") || t.startsWith("if:") || t.startsWith("group:")) continue;
+      // The default branch name comes from repo settings, not from a PR.
+      const rest = t.replace(/\$\{\{\s*github\.event\.repository\.default_branch\s*\}\}/g, "");
+      assert.doesNotMatch(rest, /\$\{\{\s*github\.(event|head_ref)/, `${name}: ${t}`);
+    }
+  }
+});
+
+test("workflows: no checkout of another repository", () => {
+  for (const { name, text } of workflows) {
+    assert.doesNotMatch(text, /^\s*repository:/m, name);
+  }
+});
+
+test("workflows: the gate job holds exactly its three write scopes", () => {
+  const sobeck = workflows.find((w) => w.name === "sobeck.yml");
+  assert.ok(sobeck);
+  const block = /\n {4}permissions:\n((?: {6}.+\n)+)/.exec(sobeck.text)?.[1] ?? "";
+  const scopes = block
+    .trim()
+    .split("\n")
+    .map((l) => l.trim())
+    .sort();
+  assert.deepEqual(scopes, ["checks: write", "contents: write", "pull-requests: write"]);
+});
