@@ -1719,4 +1719,6 @@ test("flow run: code files a stage wrote are formatted in the sandbox before its
   const i = f.calls.findIndex((c) => c.endsWith("-- src/a.ts"));
   const j = f.calls.findIndex((c, k) => k > i && c.startsWith("git") && c.includes(" commit"));
   assert.ok(i >= 0 && j > i, "the format runs before the commit");
+  const k = f.calls.findIndex((c, n) => n > i && c === "git add -- src/a.ts");
+  assert.ok(k > i && k < j, "the formatted file is staged again before the commit");
 });
