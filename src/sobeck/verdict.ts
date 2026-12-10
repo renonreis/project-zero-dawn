@@ -4,6 +4,7 @@ import { LANES_BY_RISK, type Lane, type PolicyLoad } from "../policy/policy.ts";
 import { type CommitFacts, checkCommits } from "./commits.ts";
 import { BRANCH_PATTERN, MAX_FILES, YELLOW_AUTO_LEVEL, YELLOW_LEVEL } from "./config.ts";
 import { type GhFile, mapFile } from "./files.ts";
+import { judgeThread, type ThreadFacts } from "./thread.ts";
 
 // One entry of `GET /pulls/{n}/reviews`.
 export type GhReview = {
@@ -21,6 +22,7 @@ export type PrFacts = {
   changedFiles: number;
   reviews: GhReview[];
   commits: CommitFacts[];
+  thread?: ThreadFacts; // read by run.ts, only when the bot commits name a docs/specs/<id>.md
   ownership: OwnershipLoad;
   codeOwners: string[];
   botLogin: string;
@@ -117,6 +119,10 @@ function judge(facts: PrFacts): Verdict {
   if (found.red) raise("red");
   reasons.push(...found.reasons);
   perFile.push(...found.perFile);
+
+  const thread = judgeThread(facts.commits, facts.botLogin, facts.thread);
+  if (thread.red) raise("red");
+  reasons.push(...thread.reasons);
 
   const fn = BRANCH_PATTERN.exec(facts.headBranch)?.[1];
   if (facts.author.toLowerCase() === facts.botLogin.toLowerCase() && fn === undefined) {

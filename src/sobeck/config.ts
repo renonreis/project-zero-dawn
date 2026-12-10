@@ -32,3 +32,9 @@ export const MAX_COMMITS = 50;
 
 // `GET /commits/{sha}` lists at most this many files per page. A list this long may be cut.
 export const COMMIT_FILE_CAP = 300;
+
+// Test files SOBECK reads for the criteria thread. More than this is red.
+export const MAX_TEST_FILES = 300;
+
+// A spec or test file larger than this is not read (the contents API stops at 1 MB).
+export const MAX_THREAD_FILE_BYTES = 1_000_000;

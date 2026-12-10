@@ -7,6 +7,7 @@ import { compressOutput } from "../hooks/decide.ts";
 import { laneOfDiff } from "../policy/lane.ts";
 import { loadOwnershipFile, ownsPath } from "../policy/ownership.ts";
 import { loadPolicyFile } from "../policy/policy.ts";
+import { checkThread, isTestFile } from "../policy/spec.ts";
 import { addedLinesByFile, parseNameStatus, withAddedLines } from "./diff.ts";
 import {
   FEATURE_FLOW,
@@ -342,6 +343,38 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
     }
   };
 
+  // F2.3: every criterion of the spec needs a covering test. SOBECK runs the same check on
+  // the PR; this one gives the model the missing ids as a retry before any PR exists.
+  const threadErrors = (): string[] => {
+    try {
+      const listed = must(
+        exec(
+          "git",
+          ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "test"],
+          {
+            cwd: worktree,
+          },
+        ),
+        "git ls-files",
+      );
+      const testFiles = listed
+        .split("\0")
+        .filter((p) => p !== "" && isTestFile(p))
+        .map((path) => ({ path, text: deps.readFile(`${worktree}/${path}`) }));
+      const base = exec("git", ["show", `origin/main:${specPath}`], { cwd: worktree });
+      return checkThread({
+        id: task.id,
+        specHead: deps.exists(`${worktree}/${specPath}`)
+          ? deps.readFile(`${worktree}/${specPath}`)
+          : undefined,
+        specBase: base.status === 0 ? base.stdout : undefined,
+        testFiles,
+      }).errors;
+    } catch (error) {
+      return [`acceptance criteria could not be checked: ${String(error)}`];
+    }
+  };
+
   // A model stage: session, checks, retries with only the errors, then one commit.
   const modelStage = async (def: StageDef, visit: Visit) => {
     const s = state(def.name);
@@ -391,6 +424,7 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
       if (def.name === "scope" && !entries.some((e) => e.path === specPath)) {
         errors.push(`${specPath} was not written`);
       }
+      if (def.name === "test") errors.push(...threadErrors());
       if (def.name === "develop") {
         for (const e of entries) if (e.status === "removed") deleted.add(e.path);
         const missing = (plan?.files ?? []).filter(
