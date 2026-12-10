@@ -10,9 +10,10 @@ const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const hook = (name: string) => join(ROOT, "src", "hooks", `${name}.ts`);
 
 function run(name: string, input: string, env: Record<string, string> = {}) {
-  const base = { ...process.env };
-  delete base.ZD_RUN_ID;
-  delete base.ZD_TASK_LANE;
+  // A clean environment: no ZD_* from a GAIA run this test may itself be running in.
+  const base = Object.fromEntries(
+    Object.entries(process.env).filter(([k]) => !k.startsWith("ZD_")),
+  );
   return spawnSync("node", [hook(name)], {
     input,
     encoding: "utf8",
@@ -102,4 +103,26 @@ test("stop: in GAIA mode a failing check holds the session with exit 2", () => {
 test("post-tool-use: never blocks, even on bad input", () => {
   assert.equal(run("post-tool-use", "{}").status, 0);
   assert.equal(run("post-tool-use", "garbage").status, 0);
+});
+
+test("stop: a flow stage (ZD_STAGE set) is never held by the Stop hook", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zd-stop-flow-"));
+  try {
+    spawnSync(
+      "sh",
+      ["-c", `printf '{"scripts":{"check":"exit 1","test":"exit 1"}}' > package.json`],
+      {
+        cwd: dir,
+      },
+    );
+    const out = run("stop", JSON.stringify({ cwd: dir }), {
+      ZD_RUN_ID: "t5",
+      ZD_TASK_LANE: "green",
+      ZD_WORKTREE: dir,
+      ZD_STAGE: "scope",
+    });
+    assert.equal(out.status, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
