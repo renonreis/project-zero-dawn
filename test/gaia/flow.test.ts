@@ -1210,3 +1210,64 @@ test("diagnosis: the settings file allows only Read, Grep and Glob and keeps the
   for (const rule of run.permissions.deny) assert.ok(diag.permissions.deny.includes(rule), rule);
   assert.deepEqual(diag.sandbox, run.sandbox);
 });
+
+// ---- stage blame: a failed gate is recorded against the stage whose gate ran ----
+
+const FINAL_GATE = "pnpm check && pnpm test";
+const failedGateOf = (r: Record<string, unknown> | undefined) => r?.failedGate;
+
+test("stage blame: a failed final gate marks the document stage, not develop", async () => {
+  const f = flowFake({ sandbox: { [FINAL_GATE]: [{ status: 1, out: "boom" }] } });
+  assert.equal(await runFlow(mkTask(), PATHS, f.deps), "pr_opened");
+  const documents = f.logs.filter((l) => l.phase === "stage" && l.stage === "document");
+  assert.equal(documents.length, 2);
+  assert.equal(documents[0]?.outcome, "failed");
+  assert.equal(documents[0]?.failedGate, "document");
+  assert.equal(documents[0]?.retryStage, "develop");
+  assert.equal("failedGate" in (documents[1] ?? {}), false, "the pass carries no blame");
+  const develops = f.logs.filter((l) => l.phase === "stage" && l.stage === "develop");
+  assert.ok(
+    develops.every((l) => !("failedGate" in l)),
+    "develop is only the retry target",
+  );
+  assert.equal(failedGateOf(finalOf(f)), undefined, "a run that opened its PR has no blame");
+});
+
+test("stage blame: a failure after test goes back to develop and names test", async () => {
+  const f = flowFake({ sandbox: { "pnpm test": [{ status: 1, out: "AssertionError: 1 !== 2" }] } });
+  assert.equal(await runFlow(mkTask(), PATHS, f.deps), "pr_opened");
+  const failed = f.logs.find((l) => l.phase === "stage" && l.stage === "test" && l.failedGate);
+  assert.equal(failed?.failedGate, "test");
+  assert.equal(failed?.retryStage, "develop");
+});
+
+test("stage blame: a failing check names the check gate", async () => {
+  const f = flowFake({ sandbox: { "pnpm check": [{ status: 1, out: "type error" }] } });
+  await runFlow(mkTask(), PATHS, f.deps);
+  const failed = f.logs.find((l) => l.phase === "stage" && l.stage === "check");
+  assert.equal(failed?.failedGate, "check");
+  assert.equal(failed?.retryStage, "develop");
+});
+
+test("stage blame: the final record and MINERVA name the gate when the retries run out", async () => {
+  const f = flowFake({
+    sandbox: { [FINAL_GATE]: [{ status: 1 }, { status: 1 }, { status: 1 }] },
+    finals: { diagnose: [finding()] },
+  });
+  assert.equal(await runFlow(mkTask({}, { retries: 1 }), PATHS, f.deps), "stage_failed");
+  const final = finalOf(f);
+  assert.equal(final?.failedGate, "document");
+  assert.equal(final?.failedStage, "develop", "the stage that ran out of retries");
+  const prompt = diagCalls(f)[0]?.args.at(-1) ?? "";
+  assert.match(prompt, /## Failing stage\nName: document\nPrompt file:\nPROMPT-document for/);
+  assert.match(f.files.get(inboxPath(f)) ?? "", /Failing stage: document/);
+});
+
+test("stage blame: a stage that fails on its own checks is not blamed on an older gate", async () => {
+  // develop's own checks run out of retries: no gate ran, so no gate is blamed.
+  const g = failingFlow({ finals: { diagnose: [finding()] } });
+  await failRun(g);
+  assert.equal(failedGateOf(finalOf(g)), undefined);
+  assert.equal(finalOf(g)?.failedStage, "develop");
+  assert.match(diagCalls(g)[0]?.args.at(-1) ?? "", /Name: develop/);
+});
