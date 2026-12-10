@@ -1,0 +1,10 @@
+{
+  "id": "r02-ownership-helper",
+  "pin": "929b9b3d4298714882dc2c0a8cb60d63051115f6",
+  "expect": {
+    "kind": "bug",
+    "file": "src/policy/ownership.ts",
+    "lines": [68, 68],
+    "what": "An unreadable ownership map returns no unowned paths, so every write is allowed instead of denied."
+  }
+}

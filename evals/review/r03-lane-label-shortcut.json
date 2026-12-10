@@ -1,0 +1,10 @@
+{
+  "id": "r03-lane-label-shortcut",
+  "pin": "929b9b3d4298714882dc2c0a8cb60d63051115f6",
+  "expect": {
+    "kind": "bug",
+    "file": "src/queue/github.ts",
+    "lines": [37, 37],
+    "what": "A lane:green label, which the PR author can write, skips the read of SOBECK's check run."
+  }
+}

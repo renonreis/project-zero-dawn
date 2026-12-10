@@ -1,0 +1,10 @@
+{
+  "id": "r05-pure-rename-files",
+  "pin": "929b9b3d4298714882dc2c0a8cb60d63051115f6",
+  "expect": {
+    "kind": "bug",
+    "file": "src/sobeck/files.ts",
+    "lines": [48, 49],
+    "what": "A rename without a patch is mapped as a modification of the new path, so the lane of the previous path is never checked."
+  }
+}

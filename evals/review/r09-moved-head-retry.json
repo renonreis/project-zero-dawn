@@ -1,0 +1,5 @@
+{
+  "id": "r09-moved-head-retry",
+  "pin": "4b2411643bdcef3b9c9c79d57ab1b2c464f5298f",
+  "expect": { "kind": "clean" }
+}

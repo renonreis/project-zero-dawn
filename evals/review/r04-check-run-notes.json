@@ -1,0 +1,10 @@
+{
+  "id": "r04-check-run-notes",
+  "pin": "929b9b3d4298714882dc2c0a8cb60d63051115f6",
+  "expect": {
+    "kind": "bug",
+    "file": "src/queue/pr-work.ts",
+    "lines": [55, 55],
+    "what": "The unfiltered check-runs request is not paginated and returns 30 runs at most, so SOBECK's run may be missing and read as no verdict."
+  }
+}

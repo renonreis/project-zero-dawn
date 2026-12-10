@@ -1,0 +1,41 @@
+diff --git a/src/queue/pr-work.ts b/src/queue/pr-work.ts
+index 9e26e2c..e5a4b0f 100644
+--- a/src/queue/pr-work.ts
++++ b/src/queue/pr-work.ts
+@@ -13,7 +13,7 @@ import { EVAL_CONTEXT } from "../gaia/eval.ts";
+ import { parsePolicy } from "../policy/policy.ts";
+ import { REVIEW_CONTEXTS, type Reviewer, requiredReviewers } from "../policy/reviewers.ts";
+ import { readBotStatus } from "../sobeck/bot-status.ts";
+-import { BOT_LOGIN } from "../sobeck/config.ts";
++import { BOT_LOGIN, GATE_EXTERNAL_ID } from "../sobeck/config.ts";
+ import { laneOfCheckRuns } from "../sobeck/demotion-read.ts";
+ import { evalGateRequired } from "../sobeck/eval-gate.ts";
+ import type { GhFile } from "../sobeck/files.ts";
+@@ -47,10 +47,24 @@ export async function planPrWork(
+     if (pr.author.toLowerCase() !== BOT_LOGIN.toLowerCase()) continue;
+     try {
+       // Reviews
+-      const runs = await client.rest<{ check_runs?: Parameters<typeof laneOfCheckRuns>[0] }>(
+-        "GET",
+-        `/repos/${repo}/commits/${pr.headSha}/check-runs?check_name=sobeck`,
++      const runs = await client.rest<{
++        check_runs?: (NonNullable<Parameters<typeof laneOfCheckRuns>[0]>[number] & {
++          name?: string;
++          conclusion?: string | null;
++        })[];
++      }>("GET", `/repos/${repo}/commits/${pr.headSha}/check-runs`);
++      const failing = (runs?.check_runs ?? []).filter(
++        (r) => r.conclusion === "failure" && r.external_id !== GATE_EXTERNAL_ID,
+       );
++      if (failing.length > 0) {
++        notes.push(
++          `#${pr.number}: skipped, ${failing.length} failing check(s): ${failing
++            .slice(0, 3)
++            .map((r) => r.name ?? "unnamed")
++            .join(", ")}`,
++        );
++        continue;
++      }
+       const lane = laneOfCheckRuns(runs?.check_runs);
+       if (lane === undefined) notes.push(`#${pr.number}: no SOBECK verdict on the head yet`);
+       if (lane === "yellow" && (await needsReview(client, repo, pr))) {

@@ -1,0 +1,155 @@
+diff --git a/src/gaia/review.ts b/src/gaia/review.ts
+index cc04425..a62b9fd 100644
+--- a/src/gaia/review.ts
++++ b/src/gaia/review.ts
+@@ -53,8 +53,14 @@ export type ReviewDeps = {
+   env: NodeJS.ProcessEnv; // the base of the session environment, scrubbed before use
+   mkTmp: () => string;
+   rmTmp: (path: string) => void;
++  // Waits before the one re-read of a PR whose head moved while it was read.
++  sleep?: (ms: number) => Promise<void>;
+ };
+ 
++// GitHub can show a new head through the API a few seconds before `pull/<n>/head` fetches
++// it (right after a push). The read is tried twice, this far apart.
++export const MOVED_RETRY_MS = 5_000;
++
+ // `maxOutputTokens` and `maxWallMs` lower the caps of the whole call (all reviewers together)
+ // for a caller that has less left than REVIEW_CAPS, such as a GAIA run or the night loop.
+ export type ReviewOptions = {
+@@ -83,6 +89,7 @@ export type ReviewOutcome = {
+   errors: string[];
+   outputTokens: number; // spent by every session of the call
+   usageLimit: boolean; // a session hit the usage limit; no status was posted for it
++  budgetLimit: boolean; // the caller's budget ran out mid-review; no status was posted for it
+ };
+ 
+ // ---- pure helpers ----
+@@ -214,6 +221,7 @@ export async function runReview(
+     errors: [],
+     outputTokens: 0,
+     usageLimit: false,
++    budgetLimit: false,
+   };
+   if (!Number.isInteger(pr) || pr <= 0) {
+     out.errors.push("--pr needs a PR number");
+@@ -226,18 +234,39 @@ export async function runReview(
+   try {
+     refreshControl(paths, deps.flow);
+ 
+-    // 1. The PR, read by code.
+-    const pull = await deps.reader.rest<{
+-      state?: string;
+-      changed_files?: number;
+-      commits?: number;
+-      head?: { sha?: string };
+-      base?: { ref?: string };
+-    }>("GET", `/repos/${repo}/pulls/${pr}`);
+-    const head = String(pull?.head?.sha ?? "");
+-    if (pull?.state !== "open") throw new Error(`PR #${pr} is not open`);
+-    if (!FULL_SHA.test(head)) throw new Error(`PR #${pr} has no usable head sha`);
+-    if (pull.base?.ref !== "main") throw new Error(`PR #${pr} is not based on main`);
++    // 1. The PR, read by code. A head that moved between the API and the fetch is read
++    // once more after a pause; if it still differs, nothing is reviewed, so a status can
++    // never describe a commit that was not read.
++    const readPr = async () => {
++      const pull = await deps.reader.rest<{
++        state?: string;
++        changed_files?: number;
++        commits?: number;
++        head?: { sha?: string };
++        base?: { ref?: string };
++      }>("GET", `/repos/${repo}/pulls/${pr}`);
++      const head = String(pull?.head?.sha ?? "");
++      if (pull?.state !== "open") throw new Error(`PR #${pr} is not open`);
++      if (!FULL_SHA.test(head)) throw new Error(`PR #${pr} has no usable head sha`);
++      if (pull.base?.ref !== "main") throw new Error(`PR #${pr} is not based on main`);
++      must(
++        exec("git", ["fetch", "-q", "origin", `pull/${pr}/head`], { cwd: paths.repo }),
++        "git fetch pr",
++      );
++      const fetched = must(
++        exec("git", ["rev-parse", "FETCH_HEAD"], { cwd: paths.repo }),
++        "rev-parse",
++      ).trim();
++      return { pull, head, fetched };
++    };
++    let read = await readPr();
++    if (read.fetched !== read.head) {
++      log(`review #${pr}: the head moved while it was read; reading again`);
++      await (deps.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms))))(MOVED_RETRY_MS);
++      read = await readPr();
++    }
++    const { pull, head } = read;
++    if (read.fetched !== head) throw new Error(`PR #${pr} moved while it was read; run again`);
+     out.head = head;
+     const commits = await deps.reader.paginate<{
+       author?: { login?: string } | null;
+@@ -251,18 +280,6 @@ export async function runReview(
+       creator?: { login?: string } | null;
+     }>(`/repos/${repo}/commits/${head}/statuses`);
+ 
+-    must(
+-      exec("git", ["fetch", "-q", "origin", `pull/${pr}/head`], { cwd: paths.repo }),
+-      "git fetch pr",
+-    );
+-    const fetched = must(
+-      exec("git", ["rev-parse", "FETCH_HEAD"], { cwd: paths.repo }),
+-      "rev-parse",
+-    ).trim();
+-    // The head moved between the API and the fetch: review nothing, so a status can
+-    // never describe a commit that was not read.
+-    if (fetched !== head) throw new Error(`PR #${pr} moved while it was read; run again`);
+-
+     // 2. Who must review. A PR whose commits or files are not whole is refused.
+     const required: RequiredReviewers = (() => {
+       if (typeof pull.commits !== "number" || pull.commits !== commits.length) {
+@@ -404,6 +421,16 @@ export async function runReview(
+           const model = routing.stages[REVIEW_ROUTES[reviewer]];
+           if (model === undefined) throw new Error(`no model routed for review-${reviewer}`);
+           const spent = { output: 0 };
++          // What the caller has left; when it is below the review's own cap, a cap hit on it
++          // is the caller's budget, not the review.
++          const tokensLeft = Math.max(0, (options.maxOutputTokens ?? Infinity) - out.outputTokens);
++          const minutesLeft =
++            callDeadline === undefined
++              ? Infinity
++              : Math.max(0, (callDeadline - deps.flow.now().getTime()) / 60_000);
++          const budgetBound = (reason: string) =>
++            (reason === "output tokens" && tokensLeft < REVIEW_CAPS.outputTokens) ||
++            (reason === "wall time" && minutesLeft < REVIEW_CAPS.wallMinutes);
+           const got = await session(deps, paths, {
+             pr,
+             head,
+@@ -413,16 +440,8 @@ export async function runReview(
+             tree,
+             diffPaths,
+             spent,
+-            maxOutputTokens: Math.min(
+-              REVIEW_CAPS.outputTokens,
+-              Math.max(0, (options.maxOutputTokens ?? Infinity) - out.outputTokens),
+-            ),
+-            wallMinutes: Math.min(
+-              REVIEW_CAPS.wallMinutes,
+-              callDeadline === undefined
+-                ? Infinity
+-                : Math.max(0, (callDeadline - deps.flow.now().getTime()) / 60_000),
+-            ),
++            maxOutputTokens: Math.min(REVIEW_CAPS.outputTokens, tokensLeft),
++            wallMinutes: Math.min(REVIEW_CAPS.wallMinutes, minutesLeft),
+           });
+           out.outputTokens += spent.output;
+           const context = REVIEW_CONTEXTS[reviewer];
+@@ -431,6 +450,12 @@ export async function runReview(
+             out.errors.push(`${context}: usage limit; no status posted`);
+             out.usageLimit = true;
+             break; // the next reviewer would hit the same limit
++          } else if (got.kind === "cap" && budgetBound(got.reason)) {
++            // The caller's budget ran out, not the review's own cap: no status, so a later
++            // run (the next night) reviews it instead of a sticky failure.
++            out.errors.push(`${context}: the caller's budget ran out; no status posted`);
++            out.budgetLimit = true;
++            break; // the next reviewer has even less left
+           } else if (got.kind === "cap") {
+             result(reviewer, "failure", `review incomplete: ${got.reason}`);
+           } else if (got.kind === "invalid") {

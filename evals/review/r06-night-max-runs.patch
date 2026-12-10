@@ -1,0 +1,48 @@
+diff --git a/src/queue/main.ts b/src/queue/main.ts
+index ac1c884..6f0a760 100644
+--- a/src/queue/main.ts
++++ b/src/queue/main.ts
+@@ -302,7 +302,7 @@ function inboxSince(since: Date): InboxNote[] {
+     });
+ }
+ 
+-async function nightCommand(): Promise<number> {
++async function nightCommand(args: string[]): Promise<number> {
+   const cfgFile = join(ZD, "config.json");
+   const config = parseConfig(existsSync(cfgFile) ? readFileSync(cfgFile, "utf8") : undefined);
+   if (!config.ok) {
+@@ -314,6 +314,7 @@ async function nightCommand(): Promise<number> {
+     ...process.execArgv,
+     process.argv[1] ?? "",
+     "night",
++    ...args,
+   ]);
+   if (again) {
+     const r = spawnSync(again.cmd, again.args, {
+@@ -337,7 +338,13 @@ async function nightCommand(): Promise<number> {
+     },
+     runPrWork: (item) => runPrWork(item),
+   };
+-  const result = await night(deps, config.night);
++  // `--max-runs <n>` lowers the run cap for this night only.
++  const at = args.indexOf("--max-runs");
++  const limits =
++    at >= 0
++      ? { ...config.night, maxRuns: Math.min(config.night.maxRuns, Number(args[at + 1])) }
++      : config.night;
++  const result = await night(deps, limits);
+   if (result.stopReason === "locked") {
+     console.error("queue: another holder has the lock; nothing ran");
+     return 0;
+@@ -410,9 +417,9 @@ async function main(): Promise<number> {
+   const [command, ...args] = process.argv.slice(2);
+   if (command === "tick") return tickCommand(args);
+   if (command === "status") return status();
+-  if (command === "night") return nightCommand();
++  if (command === "night") return nightCommand(args);
+   console.error(
+-    "usage: node src/queue/main.ts tick [--now]\n       node src/queue/main.ts status\n       node src/queue/main.ts night",
++    "usage: node src/queue/main.ts tick [--now]\n       node src/queue/main.ts status\n       node src/queue/main.ts night [--max-runs N]",
+   );
+   return 2;
+ }
