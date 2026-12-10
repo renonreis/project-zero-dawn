@@ -23,10 +23,13 @@ jobs:
       github.event.workflow_run.event == 'pull_request' ||
       github.event.workflow_run.event == 'pull_request_review'
     runs-on: ubuntu-latest
+    # actions: read lists `checks` runs on main in bulk, so the gate can tell which merge
+    # broke main (a strong escape signal) without one API call per commit.
     permissions:
       contents: write
       pull-requests: write
       checks: write
+      actions: read
     steps:
       # The default branch, never the PR head.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

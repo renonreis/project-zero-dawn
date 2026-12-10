@@ -82,7 +82,7 @@ test("workflows: no checkout of another repository", () => {
   }
 });
 
-test("workflows: the gate job holds exactly its three write scopes", () => {
+test("workflows: the gate job holds exactly its three write scopes and actions read", () => {
   const sobeck = workflows.find((w) => w.name === "sobeck.yml");
   assert.ok(sobeck);
   const block = /\n {4}permissions:\n((?: {6}.+\n)+)/.exec(sobeck.text)?.[1] ?? "";
@@ -91,5 +91,10 @@ test("workflows: the gate job holds exactly its three write scopes", () => {
     .split("\n")
     .map((l) => l.trim())
     .sort();
-  assert.deepEqual(scopes, ["checks: write", "contents: write", "pull-requests: write"]);
+  assert.deepEqual(scopes, [
+    "actions: read",
+    "checks: write",
+    "contents: write",
+    "pull-requests: write",
+  ]);
 });
