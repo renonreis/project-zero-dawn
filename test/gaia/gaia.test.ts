@@ -188,6 +188,8 @@ const PATHS: Paths = {
   worktrees: "/runs",
   backoff: "/zd/backoff",
   logDir: "/zd/runs",
+  tasks: "/zd/tasks",
+  inbox: "/zd/inbox",
 };
 const CONTROL_POLICY = `${process.cwd()}/policy/risk.json`;
 
