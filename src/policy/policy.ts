@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { compileGlob, type Glob } from "./glob.ts";
+import { compileGlob, type Glob, matchGlob, normalizePath } from "./glob.ts";
 
 export type Lane = "green" | "yellow" | "red";
 
@@ -8,7 +8,9 @@ export const LANES_BY_RISK: readonly Lane[] = ["red", "yellow", "green"];
 
 export type ContentPattern = { source: string; regex: RegExp };
 export type LanePolicy = { paths: Glob[]; content: ContentPattern[] };
-export type Policy = { version: 1; lanes: Record<Lane, LanePolicy> };
+// `evalGate`: paths whose change needs a passing `eval` commit status (F3.3). Empty when
+// the key is missing.
+export type Policy = { version: 1; lanes: Record<Lane, LanePolicy>; evalGate: Glob[] };
 
 // A loaded policy, or the reason it could not be loaded. Lane functions take this
 // so that a broken policy fails closed (red) instead of throwing.
@@ -47,7 +49,14 @@ export function parsePolicy(text: string): PolicyLoad {
         content: content.map((source) => ({ source, regex: new RegExp(source) })),
       };
     }
-    return { ok: true, policy: { version: 1, lanes } };
+    let evalGate: Glob[] = [];
+    if (data.evalGate !== undefined) {
+      if (!isRecord(data.evalGate)) return fail('"evalGate" must be an object');
+      const gatePaths = stringList(data.evalGate.paths);
+      if (!gatePaths) return fail('"evalGate": "paths" must be a list of strings');
+      evalGate = gatePaths.map(compileGlob);
+    }
+    return { ok: true, policy: { version: 1, lanes, evalGate } };
   } catch (error) {
     return fail(error instanceof Error ? error.message : String(error));
   }
@@ -61,4 +70,16 @@ export function loadPolicyFile(path: string | URL): PolicyLoad {
     return fail(`cannot read ${String(path)}: ${error instanceof Error ? error.message : error}`);
   }
   return parsePolicy(text);
+}
+
+// Does a change to any of these paths need the eval status? Fails closed: a policy that
+// did not load, or a path that cannot be normalized, counts as touching the gate.
+export function touchesEvalGate(load: PolicyLoad, paths: readonly string[]): boolean {
+  if (!load.ok) return true;
+  for (const path of paths) {
+    const normalized = normalizePath(path);
+    if (!normalized.ok) return true;
+    if (load.policy.evalGate.some((g) => matchGlob(g, normalized.path))) return true;
+  }
+  return false;
 }

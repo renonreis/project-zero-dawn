@@ -4,6 +4,7 @@ import { LANES_BY_RISK, type Lane, type PolicyLoad } from "../policy/policy.ts";
 import { type CommitFacts, checkCommits } from "./commits.ts";
 import { BRANCH_PATTERN, MAX_FILES, YELLOW_AUTO_ENABLED } from "./config.ts";
 import type { EffectiveLevels } from "./demotion.ts";
+import { type EvalStatusFacts, evalGateHold, evalGateRequired } from "./eval-gate.ts";
 import { type GhFile, mapFile } from "./files.ts";
 import { judgeThread, type ThreadFacts } from "./thread.ts";
 
@@ -33,6 +34,9 @@ export type PrFacts = {
   headRepo: string; // owner/name the head branch lives in (differs for forks)
   repo: string; // this repo, owner/name
   levels: EffectiveLevels; // effective levels of green and yellow (file level minus demotions)
+  // The `eval` commit status of the head SHA, read by run.ts only when the PR touches an
+  // `evalGate` path. Missing when it is needed means the PR is held.
+  evalStatus?: EvalStatusFacts;
 };
 
 export type PerFile = { path: string; lane: Lane; reason: string };
@@ -173,6 +177,17 @@ function judge(facts: PrFacts): Verdict {
         ? `${lane}: approved on the current head by code owner ${approval.by.join(", ")}`
         : `${lane}: held, needs a code-owner approval of the current head`,
     );
+  }
+
+  // The eval gate holds even an approved PR.
+  if (evalGateRequired(facts.policy, facts.files, facts.changedFiles)) {
+    const hold = evalGateHold(facts.evalStatus, facts.botLogin);
+    if (hold !== undefined) {
+      cleared = false;
+      reasons.push(hold);
+    } else {
+      reasons.push("eval gate: success from the bot on the head commit");
+    }
   }
 
   const labels = [`lane:${lane}`];

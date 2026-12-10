@@ -1,10 +1,20 @@
 // `pnpm gaia run <task-id>`: runs ~/.zero-dawn/tasks/<task-id>.json.
 
 import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { createClient } from "../sobeck/github.ts";
+import { runEval } from "./eval.ts";
 import { runFlow } from "./flow-run.ts";
 import { botEnv, installationToken, revokeToken } from "./github-app.ts";
 import { type Deps, type Paths, runTask } from "./run.ts";
@@ -71,8 +81,67 @@ function repoName(): string {
   return r.stdout.trim();
 }
 
+function gaiaPaths(): Paths {
+  const top = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
+    encoding: "utf8",
+  }).stdout.trim();
+  const repo = dirname(top);
+  return {
+    repo,
+    control: join(ZD, "control"),
+    worktrees: resolve(repo, "..", "zd-runs"),
+    backoff: join(ZD, "backoff-until"),
+    logDir: join(ZD, "runs"),
+    tasks: join(ZD, "tasks"),
+    inbox: join(ZD, "inbox"),
+  };
+}
+
+// `eval run [--pr <n>] [--update-baseline]`
+async function evalCommand(args: string[]): Promise<number> {
+  const usage = "usage: node src/gaia/main.ts eval run [--pr <n>] [--update-baseline]";
+  if (args[0] !== "run") {
+    console.error(usage);
+    return 2;
+  }
+  const rest = args.slice(1);
+  const updateBaseline = rest.includes("--update-baseline");
+  const at = rest.indexOf("--pr");
+  const pr = at >= 0 ? Number(rest[at + 1]) : undefined;
+  const known = rest.filter(
+    (a, i) => a === "--update-baseline" || a === "--pr" || (at >= 0 && i === at + 1),
+  );
+  if (known.length !== rest.length || (pr !== undefined && !(Number.isInteger(pr) && pr > 0))) {
+    console.error(usage);
+    return 2;
+  }
+  const repo = repoName();
+  const outcome = await runEval({ repo, pr, updateBaseline }, gaiaPaths(), {
+    flow: deps,
+    runFlow,
+    github: async () => {
+      const token = await installationToken(repo);
+      return {
+        client: createClient({ token }),
+        env: botEnv(token, process.env),
+        revoke: () => revokeToken(token).catch(() => {}),
+      };
+    },
+    mkTmp: () => mkdtempSync(join(tmpdir(), "zd-eval-")),
+    rmTmp: (p) => rmSync(p, { recursive: true, force: true }),
+    reportsDir: join(ZD, "reports"),
+  });
+  console.log(JSON.stringify(outcome, null, 2));
+  for (const e of outcome.errors) console.error(`eval: ${e}`);
+  if (outcome.errors.length > 0) return 1;
+  return evalOk(outcome.state, updateBaseline) ? 0 : 1;
+}
+
+const evalOk = (state: string, updateBaseline: boolean) => updateBaseline || state === "success";
+
 async function main(): Promise<number> {
   const [command, id] = process.argv.slice(2);
+  if (command === "eval") return evalCommand(process.argv.slice(3));
   if (command !== "run" || !id) {
     console.error("usage: pnpm gaia run <task-id>   (reads ~/.zero-dawn/tasks/<task-id>.json)");
     return 2;
@@ -87,19 +156,7 @@ async function main(): Promise<number> {
     console.error(`invalid task:\n${checked.errors.map((e) => `  - ${e}`).join("\n")}`);
     return 2;
   }
-  const top = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
-    encoding: "utf8",
-  }).stdout.trim();
-  const repo = dirname(top);
-  const paths: Paths = {
-    repo,
-    control: join(ZD, "control"),
-    worktrees: resolve(repo, "..", "zd-runs"),
-    backoff: join(ZD, "backoff-until"),
-    logDir: join(ZD, "runs"),
-    tasks: join(ZD, "tasks"),
-    inbox: join(ZD, "inbox"),
-  };
+  const paths = gaiaPaths();
   const run = checked.task.flow === "feature" ? runFlow : runTask;
   const outcome = await run(checked.task, paths, deps);
   return outcome === "pr_opened" ? 0 : 1;

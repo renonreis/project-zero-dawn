@@ -48,6 +48,7 @@ export type Paths = {
 
 export type Outcome =
   | "pr_opened"
+  | "passed" // a dry run (eval) that passed the final gate and doneWhen
   | "done_when_failed"
   | "lane_exceeded"
   | "cap_reached"
@@ -91,13 +92,24 @@ export function refreshControl(paths: Paths, deps: Deps): string {
   return must(exec("git", ["rev-parse", "HEAD"], { cwd: paths.control }), "rev-parse").trim();
 }
 
-// A fresh worktree on the task branch, with dependencies installed.
-export function createWorktree(paths: Paths, deps: Deps, branch: string, worktree: string): void {
+// A fresh worktree on the task branch, with dependencies installed. With `detachAt`
+// (a dry run), the worktree is detached at that commit and no branch is created.
+export function createWorktree(
+  paths: Paths,
+  deps: Deps,
+  branch: string,
+  worktree: string,
+  detachAt?: string,
+): void {
   const { exec } = deps;
   must(
-    exec("git", ["worktree", "add", "-q", "-b", branch, worktree, "origin/main"], {
-      cwd: paths.repo,
-    }),
+    exec(
+      "git",
+      detachAt === undefined
+        ? ["worktree", "add", "-q", "-b", branch, worktree, "origin/main"]
+        : ["worktree", "add", "-q", "--detach", worktree, detachAt],
+      { cwd: paths.repo },
+    ),
     "worktree add",
   );
   must(

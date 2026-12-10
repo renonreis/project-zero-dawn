@@ -15,8 +15,14 @@ export const BOT = {
 export const BOT_LOGIN = `${BOT.slug}[bot]`;
 export const BOT_EMAIL = `${BOT.userId}+${BOT.slug}[bot]@users.noreply.github.com`;
 
-// The fewest permissions that let the bot push branches and open PRs.
-export const TOKEN_PERMISSIONS = { contents: "write", pull_requests: "write", metadata: "read" };
+// The fewest permissions that let the bot push branches, open PRs and post the `eval`
+// commit status (F3.3).
+export const TOKEN_PERMISSIONS = {
+  contents: "write",
+  pull_requests: "write",
+  statuses: "write",
+  metadata: "read",
+};
 
 export type KeyReader = () => string;
 
@@ -117,5 +123,18 @@ export function botEnv(token: string, base: NodeJS.ProcessEnv): NodeJS.ProcessEn
     GIT_CONFIG_VALUE_0: "",
     GIT_CONFIG_KEY_1: "http.https://github.com/.extraheader",
     GIT_CONFIG_VALUE_1: `AUTHORIZATION: basic ${header}`,
+  };
+}
+
+// The bot's git identity with no token: for local commits that never leave the machine
+// (eval dry runs). Nothing in it can push, and no token is minted for it.
+export function botIdentityEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return {
+    ...base,
+    GIT_AUTHOR_NAME: BOT_LOGIN,
+    GIT_AUTHOR_EMAIL: BOT_EMAIL,
+    GIT_COMMITTER_NAME: BOT_LOGIN,
+    GIT_COMMITTER_EMAIL: BOT_EMAIL,
+    GIT_TERMINAL_PROMPT: "0",
   };
 }

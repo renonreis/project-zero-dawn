@@ -19,6 +19,8 @@ import {
   stageDef,
   writeAllowed,
 } from "./flow.ts";
+import { botIdentityEnv } from "./github-app.ts";
+import { loadRouting, type Routing } from "./routing.ts";
 import {
   backoffUntil,
   createPr,
@@ -122,8 +124,24 @@ export function isLoadFailure(output: string, testFiles: Iterable<string>): bool
   return false;
 }
 
-export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Outcome> {
+// Dry run (F3.3): the worktree is detached at `baseRef`, nothing is pushed or opened, no
+// bot token is minted, every record carries `kind: "eval"`, and the worktree is removed
+// at the end. Stage commits stay local.
+export type FlowOptions = { dryRun?: boolean; baseRef?: string; kind?: "eval" };
+
+const FULL_SHA = /^[0-9a-f]{40}$/;
+
+export async function runFlow(
+  task: Task,
+  paths: Paths,
+  deps: Deps,
+  options: FlowOptions = {},
+): Promise<Outcome> {
   const { exec, log } = deps;
+  const dryRun = options.dryRun === true;
+  const kind = options.kind;
+  // The commit every diff and spec lookup is measured from.
+  const baseRev = dryRun ? (options.baseRef ?? "") : "origin/main";
   const runId = `${deps.now().toISOString().replace(/[:.]/g, "-")}-${task.id}`;
   const branch = `zd/${task.function}/${task.id}`;
   const worktree = `${paths.worktrees}/${runId}`;
@@ -141,6 +159,12 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
   let usageSource: "result" | "estimate" = "estimate";
   let flowUsed = 0;
   let plan: Plan | undefined;
+  let routing: Routing | undefined; // read from the control copy before any session starts
+  const modelOf = (name: string): string => {
+    const model = routing?.stages[name];
+    if (model === undefined) throw new Error(`no model routed for ${name}`);
+    return model;
+  };
   const states = new Map<StageName, StageState>();
   const pending = new Map<StageName, string>(); // what a stage hears when it is visited again
   const deleted = new Set<string>(); // planned paths that develop removed
@@ -159,6 +183,7 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
     task: task.id,
     lane: task.lane,
     model: task.model,
+    ...(kind ? { kind } : {}),
   };
   const state = (name: StageName): StageState => {
     let s = states.get(name);
@@ -209,7 +234,7 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
     `<file path="${path}">\n${deps.exists(`${worktree}/${path}`) ? deps.readFile(`${worktree}/${path}`) : "(does not exist yet)"}\n</file>`;
   const developDiff = () => {
     const diff = must(
-      exec("git", ["diff", "--no-color", "origin/main", "HEAD", "--", "src"], { cwd: worktree }),
+      exec("git", ["diff", "--no-color", baseRev, "HEAD", "--", "src"], { cwd: worktree }),
       "git diff",
     );
     return `<diff of="src/">\n${diff.length > MAX_DIFF_CHARS ? `${diff.slice(0, MAX_DIFF_CHARS)}\n(diff cut)` : diff}\n</diff>`;
@@ -269,7 +294,7 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
         "stream-json",
         "--verbose",
         "--model",
-        def.model ?? task.model,
+        modelOf(def.name),
         "--max-turns",
         String(turnsLeft),
         "--permission-mode",
@@ -335,7 +360,7 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
   const checkLane = () => {
     const entries = parseNameStatus(
       must(
-        exec("git", ["diff", "--cached", "--name-status", "-M", "-z", "origin/main"], {
+        exec("git", ["diff", "--cached", "--name-status", "-M", "-z", baseRev], {
           cwd: worktree,
         }),
         "git diff",
@@ -343,7 +368,7 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
     );
     if (entries.length === 0) return;
     const patch = must(
-      exec("git", ["diff", "--cached", "-U0", "--no-color", "origin/main"], { cwd: worktree }),
+      exec("git", ["diff", "--cached", "-U0", "--no-color", baseRev], { cwd: worktree }),
       "git diff -U0",
     );
     const lane = laneOfDiff(
@@ -354,7 +379,10 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
   };
 
   const commit = async (def: StageDef) => {
-    const bot = await deps.botEnv();
+    // A dry run commits locally with the bot's identity and no token.
+    const bot = dryRun
+      ? { env: botIdentityEnv(scrubbedEnv(process.env)), revoke: async () => {} }
+      : await deps.botEnv();
     try {
       must(
         exec(
@@ -376,7 +404,7 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
               ZD_RUN_ID: runId,
               ZD_SPEC: specPath,
               ZD_TASK_LANE: task.lane,
-              ZD_MODEL: def.model ?? task.model,
+              ZD_MODEL: modelOf(def.name),
             },
           },
         ),
@@ -405,7 +433,7 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
         .split("\0")
         .filter((p) => p !== "" && isTestFile(p))
         .map((path) => ({ path, text: deps.readFile(`${worktree}/${path}`) }));
-      const base = exec("git", ["show", `origin/main:${specPath}`], { cwd: worktree });
+      const base = exec("git", ["show", `${baseRev}:${specPath}`], { cwd: worktree });
       return checkThread({
         id: task.id,
         specHead: deps.exists(`${worktree}/${specPath}`)
@@ -540,7 +568,7 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
     }
   };
 
-  const modelStages = () => FEATURE_FLOW.filter((d) => d.model !== null);
+  const modelStages = () => FEATURE_FLOW.filter((d) => d.routed);
   const prBody = (): string => {
     const lines = modelStages().map(
       (d) => `${d.name}: ${oneLine(states.get(d.name)?.summary ?? "no summary")}`,
@@ -633,7 +661,7 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
           "stream-json",
           "--verbose",
           "--model",
-          DIAGNOSE.model,
+          modelOf(DIAGNOSE.name),
           "--max-turns",
           String(task.caps.turns),
           "--permission-mode",
@@ -684,7 +712,7 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
       phase: "stage",
       stage: DIAGNOSE.name,
       function: DIAGNOSE.function,
-      model: DIAGNOSE.model,
+      model: modelOf(DIAGNOSE.name),
       sessionId,
       tokens: visit.tokens,
       turns: st.turns,
@@ -799,7 +827,20 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
       log(detail);
       return outcome;
     }
-    controlSha = refreshControl(paths, deps);
+    if (dryRun) {
+      if (kind !== "eval") throw new Error("a dry run needs kind eval");
+      if (!FULL_SHA.test(options.baseRef ?? "")) {
+        throw new Error("a dry run needs baseRef, a full commit sha");
+      }
+    } else if (kind !== undefined || options.baseRef !== undefined) {
+      throw new Error("kind and baseRef are only for a dry run");
+    }
+    // A dry run keeps the control copy it was given (the eval candidate) as it is.
+    controlSha = dryRun
+      ? must(exec("git", ["rev-parse", "HEAD"], { cwd: paths.control }), "rev-parse").trim()
+      : refreshControl(paths, deps);
+    // Routing comes from the control copy: a missing or invalid file stops the run here.
+    routing = loadRouting(paths.control, deps);
     deps.appendLog({
       ...base,
       phase: "started",
@@ -807,7 +848,7 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
       startedAt: started.toISOString(),
       controlSha,
     });
-    createWorktree(paths, deps, branch, worktree);
+    createWorktree(paths, deps, branch, worktree, dryRun ? options.baseRef : undefined);
 
     let stage: StageName | "done" = "scope";
     while (stage !== "done") {
@@ -829,7 +870,7 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
           failure = sandboxFailure("pnpm check") ?? "";
           if (failure) result = "fail";
         } else if (def.name === "pr") {
-          await openPr();
+          if (!dryRun) await openPr();
         } else {
           await modelStage(def, visit);
           if (def.name === "test") {
@@ -854,7 +895,7 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
           phase: "stage",
           stage: def.name,
           function: def.function,
-          model: def.model,
+          model: def.routed ? modelOf(def.name) : null,
           sessionId: s.session ?? null,
           tokens: visit.tokens,
           turns: visit.turns,
@@ -881,7 +922,7 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
       }
       stage = next;
     }
-    outcome = "pr_opened";
+    outcome = dryRun ? "passed" : "pr_opened";
     return outcome;
   } catch (error) {
     if (error instanceof Stop) {
@@ -892,7 +933,8 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
       detail = error instanceof Error ? error.message : String(error);
     }
     // F2.5: only a stage that ran out of retries is diagnosed, once, before the final record.
-    if (outcome === "stage_failed") diagnosis = await diagnose(detail ?? "");
+    // A dry run is not diagnosed: MINERVA would write inbox notes and fix tasks for a scratch run.
+    if (outcome === "stage_failed" && !dryRun) diagnosis = await diagnose(detail ?? "");
     return outcome;
   } finally {
     deps.appendLog({
@@ -911,7 +953,7 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
         .map((d) => ({
           stage: d.name,
           function: d.function,
-          model: d.model,
+          model: modelOf(d.name),
           sessionId: states.get(d.name)?.session,
           retries: states.get(d.name)?.retries ?? 0,
           summary: states.get(d.name)?.summary,
@@ -925,7 +967,8 @@ export async function runFlow(task: Task, paths: Paths, deps: Deps): Promise<Out
       pr,
       worktree,
     });
-    if (outcome === "pr_opened") {
+    // Eval worktrees are scratch: removed on pass and on fail.
+    if (outcome === "pr_opened" || dryRun) {
       exec("git", ["worktree", "remove", "--force", worktree], { cwd: paths.repo });
     }
     log(`${outcome}${detail ? `: ${detail}` : ""}${pr ? ` ${pr}` : ""}`);

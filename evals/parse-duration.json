@@ -1,0 +1,29 @@
+{
+  "id": "eval-parse-duration",
+  "function": "hephaestus",
+  "flow": "feature",
+  "lane": "green",
+  "spec": "docs/specs/eval-parse-duration.md",
+  "model": "claude-sonnet-5-5",
+  "goal": "Add `src/evals-sandbox/parse-duration.ts` exporting `parseDuration(text: string): number`. It reads a string such as `1h30m`, `45s` or `2d` made of one or more `<integer><unit>` parts with units d, h, m and s, and returns the total in milliseconds. It throws an Error for an empty string, an unknown unit, a missing number or leftover text. Pure function, no imports.",
+  "effort": "Low. A small, self-contained change; touch only the file named in the goal and its tests.",
+  "doneWhen": [
+    {
+      "label": "check and tests pass",
+      "run": "pnpm check && pnpm test"
+    },
+    {
+      "label": "src/evals-sandbox/parse-duration.ts exists",
+      "run": "test -f src/evals-sandbox/parse-duration.ts"
+    }
+  ],
+  "context": [],
+  "caps": {
+    "turns": 40,
+    "wallMinutes": 30,
+    "outputTokens": 150000,
+    "retries": 2,
+    "flowRetries": 4
+  },
+  "pin": "eeb2cec8401383c64fca1394c09a6911f7b2ccb5"
+}

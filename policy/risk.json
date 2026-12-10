@@ -11,5 +11,6 @@
     },
     "yellow": { "paths": ["prompts/**", "skills/**"], "content": [] },
     "green":  { "paths": ["docs/**", "test/**", "**/*.md"], "content": [] }
-  }
+  },
+  "evalGate": { "paths": ["prompts/**", "skills/**", "src/gaia/flow.ts", "src/gaia/schemas.ts", "evals/**"] }
 }
