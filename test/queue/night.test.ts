@@ -1,0 +1,151 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { NIGHT_DEFAULTS, parseConfig } from "../../src/queue/config.ts";
+import { caffeinateCommand, night } from "../../src/queue/night.ts";
+import { fakeTick, memoryLock, NOW, task } from "./fixtures.ts";
+
+const many = (n: number) =>
+  Array.from({ length: n }, (_, i) =>
+    task(`t${i}`, {
+      queueEntry: new Date(Date.parse("2026-12-10T08:00:00Z") + i * 1000).toISOString(),
+    }),
+  );
+const outcomes = (n: number, outcome: string, tokens = 10) =>
+  Object.fromEntries(Array.from({ length: n }, (_, i) => [`t${i}`, { outcome, tokens }]));
+
+test("night: it runs ready tasks one at a time until none is left", async () => {
+  const f = fakeTick(many(3), { outcomes: outcomes(3, "pr_opened") });
+  const r = await night(f.deps, NIGHT_DEFAULTS);
+  assert.deepEqual(f.started, ["t0", "t1", "t2"]);
+  assert.equal(r.stopReason, "no_ready_task");
+  assert.equal(r.outputTokens, 30);
+  assert.equal(r.runs.length, 3);
+});
+
+test("night: a usage-limit outcome stops it", async () => {
+  const f = fakeTick(many(3), {
+    outcomes: { t0: { outcome: "pr_opened" }, t1: { outcome: "usage_limit" } },
+  });
+  const r = await night(f.deps, NIGHT_DEFAULTS);
+  assert.equal(r.stopReason, "usage_limit");
+  assert.deepEqual(f.started, ["t0", "t1"]);
+});
+
+test("night: a back-off in force stops it before it starts anything", async () => {
+  const f = fakeTick(many(2), { backoff: () => new Date(NOW.getTime() + 1e6) });
+  const r = await night(f.deps, NIGHT_DEFAULTS);
+  assert.equal(r.stopReason, "usage_limit");
+  assert.deepEqual(f.started, []);
+});
+
+test("night: the run cap", async () => {
+  const f = fakeTick(many(5), { outcomes: outcomes(5, "pr_opened") });
+  const r = await night(f.deps, { ...NIGHT_DEFAULTS, maxRuns: 2 });
+  assert.equal(r.stopReason, "run_cap");
+  assert.deepEqual(f.started, ["t0", "t1"]);
+});
+
+test("night: the token cap sums the final records of this loop", async () => {
+  const f = fakeTick(many(5), { outcomes: outcomes(5, "pr_opened", 150) });
+  const r = await night(f.deps, { ...NIGHT_DEFAULTS, maxOutputTokens: 400 });
+  assert.equal(r.stopReason, "token_cap");
+  assert.equal(r.outputTokens, 450);
+  assert.deepEqual(f.started, ["t0", "t1", "t2"]);
+});
+
+test("night: the time cap stops it before the next run", async () => {
+  const f = fakeTick(many(3), { outcomes: outcomes(3, "pr_opened") });
+  const real = f.deps.start;
+  f.deps.start = async (t) => {
+    await real(t);
+    f.advance(2 * 3_600_000);
+  };
+  const r = await night(f.deps, { ...NIGHT_DEFAULTS, maxHours: 3 });
+  assert.equal(r.stopReason, "time_cap");
+  assert.deepEqual(f.started, ["t0", "t1"]);
+});
+
+test("night: 2 failed runs in a row stop it", async () => {
+  const f = fakeTick(many(5), { outcomes: outcomes(5, "done_when_failed") });
+  const r = await night(f.deps, NIGHT_DEFAULTS);
+  assert.equal(r.stopReason, "consecutive_failures");
+  assert.deepEqual(f.started, ["t0", "t1"]);
+});
+
+test("night: a run that leaves no record counts as a failure", async () => {
+  const f = fakeTick(many(5), { outcomes: {} });
+  const r = await night(f.deps, NIGHT_DEFAULTS);
+  assert.equal(r.stopReason, "consecutive_failures");
+  assert.equal(r.runs[0]?.outcome, "error");
+});
+
+test("night: no_changes and pr_opened reset the failure count", async () => {
+  const f = fakeTick(many(5), {
+    outcomes: {
+      t0: { outcome: "error" },
+      t1: { outcome: "no_changes" },
+      t2: { outcome: "error" },
+      t3: { outcome: "pr_opened" },
+      t4: { outcome: "error" },
+    },
+  });
+  const r = await night(f.deps, NIGHT_DEFAULTS);
+  assert.equal(r.stopReason, "no_ready_task");
+  assert.equal(f.started.length, 5);
+});
+
+test("night: it holds the lock, and leaves quietly when another holder has it", async () => {
+  const lock = memoryLock();
+  const f = fakeTick(many(1), { lock, outcomes: outcomes(1, "pr_opened") });
+  await night(f.deps, NIGHT_DEFAULTS);
+  assert.equal(lock.text(), undefined);
+  const held = fakeTick(many(1), { lock: memoryLock({ pid: 9, at: NOW.toISOString() }) });
+  const r = await night(held.deps, NIGHT_DEFAULTS);
+  assert.equal(r.stopReason, "locked");
+  assert.deepEqual(held.started, []);
+});
+
+test("night: a task whose dependency has not merged is not started", async () => {
+  const f = fakeTick([task("a", { dependsOnPr: [5] })]);
+  const r = await night(f.deps, NIGHT_DEFAULTS);
+  assert.equal(r.stopReason, "no_ready_task");
+  assert.deepEqual(f.started, []);
+});
+
+test("config: a missing file gives the defaults", () => {
+  assert.deepEqual(parseConfig(undefined), { ok: true, night: NIGHT_DEFAULTS });
+  assert.deepEqual(NIGHT_DEFAULTS, {
+    maxHours: 5,
+    maxRuns: 6,
+    maxOutputTokens: 400000,
+    maxConsecutiveFailures: 2,
+  });
+  assert.deepEqual(parseConfig("{}"), { ok: true, night: NIGHT_DEFAULTS });
+});
+
+test("config: values override the defaults", () => {
+  const r = parseConfig('{"night":{"maxRuns":3,"maxHours":1.5}}');
+  assert.deepEqual(r.ok && r.night, { ...NIGHT_DEFAULTS, maxRuns: 3, maxHours: 1.5 });
+});
+
+test("config: an invalid file refuses", () => {
+  for (const text of [
+    "{nope",
+    "[]",
+    '{"night":3}',
+    '{"night":{"maxRuns":0}}',
+    '{"night":{"maxRuns":"6"}}',
+    '{"night":{"maxRuns":2.5}}',
+    '{"night":{"maxRun":2}}',
+  ]) {
+    assert.equal(parseConfig(text).ok, false, text);
+  }
+});
+
+test("caffeinate: re-executes once, and not again or when it is missing", () => {
+  const first = caffeinateCommand({}, true, "/node", ["q.ts", "night"]);
+  assert.deepEqual(first?.args, ["-i", "/node", "q.ts", "night"]);
+  assert.equal(first?.cmd, "caffeinate");
+  assert.equal(caffeinateCommand(first?.env ?? {}, true, "/node", ["q.ts", "night"]), undefined);
+  assert.equal(caffeinateCommand({}, false, "/node", ["q.ts", "night"]), undefined);
+});

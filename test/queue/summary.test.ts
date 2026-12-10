@@ -1,0 +1,79 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { renderSummary, summaryFile } from "../../src/queue/summary.ts";
+import { BOT_LOGIN } from "../../src/sobeck/config.ts";
+import { REPO } from "./fixtures.ts";
+
+const pr = (number: number, title: string) => ({
+  number,
+  headRef: "zd/hephaestus/x",
+  headSha: "s",
+  headRepo: REPO,
+  base: "main",
+  author: BOT_LOGIN,
+  title,
+  url: "",
+});
+const night = {
+  startedAt: new Date("2026-12-11T01:00:00Z"),
+  endedAt: new Date("2026-12-11T03:10:00Z"),
+  stopReason: "token_cap" as const,
+  runs: [
+    { task: "a", outcome: "pr_opened", outputTokens: 120, startedAt: "x" },
+    { task: "b", outcome: "cap_reached", outputTokens: 80, startedAt: "y" },
+  ],
+  outputTokens: 200,
+};
+
+test("summary: the PT-BR heading and every section", () => {
+  const text = renderSummary({
+    repo: REPO,
+    night,
+    mergedByActions: [pr(10, "merged one")],
+    openBotPrs: [pr(11, "waiting"), pr(12, "reviewed")],
+    states: [
+      {
+        task: "a",
+        state: "done",
+        queueEntry: "e",
+        waitingOn: [],
+        blockedBy: [],
+        outcome: "pr_opened",
+        pr: `https://github.com/${REPO}/pull/11`,
+      },
+      {
+        task: "c",
+        state: "waiting",
+        queueEntry: "e",
+        waitingOn: [{ kind: "pr", number: 12, red: true }],
+        blockedBy: [],
+      },
+    ],
+    rebases: [{ pr: 12, result: "needs-engineer-rebase", reason: "r" }],
+    inbox: [{ name: "run-1.md", title: "Diagnosis" }],
+  });
+  assert.equal(text.split("\n")[0], "# Resumo da noite 2026-12-11");
+  assert.match(text, new RegExp(`\\[#10\\]\\(https://github.com/${REPO}/pull/10\\) merged one`));
+  assert.match(text, /\[#12\].*\(needs-engineer-rebase\)/);
+  assert.match(text, /- c: waiting on \[#12\].*red: the engineer is the blocker/);
+  assert.match(text, /run-1\.md: Diagnosis/);
+  assert.match(text, /- a: pr_opened, 120 output tokens/);
+  assert.match(text, /Output tokens: 200\./);
+  assert.match(text, /Stop reason: token_cap/);
+});
+
+test("summary: empty sections and unreadable GitHub reads are said plainly", () => {
+  const text = renderSummary({
+    repo: REPO,
+    night: { ...night, runs: [], outputTokens: 0, stopReason: "no_ready_task" },
+    mergedByActions: "HTTP 500",
+    openBotPrs: [],
+    states: [],
+    rebases: [],
+    inbox: [],
+  });
+  assert.match(text, /Could not read: HTTP 500/);
+  assert.match(text, /No run started\./);
+  assert.match(text, /Nothing is queued\./);
+  assert.equal(summaryFile("2026-12-11"), "morning-2026-12-11.md");
+});
