@@ -254,6 +254,8 @@ function flowFake(opts: FlowOpts = {}) {
       const paths = args.includes("HEAD") ? staged : [...new Set([...committed, ...staged])];
       return ok(paths.map((p) => `M\0${p}\0`).join(""));
     }
+    if (cmd === "git" && args.includes("--name-only") && args.includes("--cached"))
+      return ok(staged.map((p) => `${p}\0`).join(""));
     if (cmd === "git" && args[0] === "status") return ok(opts.status?.(statusCalls++) ?? "");
     if (cmd === "git" && args[0] === "ls-files") return ok("test/a.test.ts\0README.md\0");
     if (cmd === "git" && args.includes("-U0")) return ok("");
@@ -1697,4 +1699,24 @@ test("dry run: no PR is opened and no review is asked for", async () => {
     baseRef: "a".repeat(40),
   }).catch(() => {});
   assert.equal(spy.calls.length, 0);
+});
+
+test("flow run: code files a stage wrote are formatted in the sandbox before its commit", async () => {
+  const f = flowFake();
+  await runFlow(mkTask(), PATHS, f.deps);
+  const formats = f.calls.filter(
+    (c) => c.startsWith("sandbox-exec") && c.includes("biome format --write"),
+  );
+  assert.ok(
+    formats.some((c) => c.endsWith("-- src/a.ts")),
+    "develop's file",
+  );
+  assert.ok(
+    formats.some((c) => c.endsWith("-- test/a.test.ts")),
+    "test's file",
+  );
+  assert.ok(!formats.some((c) => c.includes(".md")), "Markdown is not formatted");
+  const i = f.calls.findIndex((c) => c.endsWith("-- src/a.ts"));
+  const j = f.calls.findIndex((c, k) => k > i && c.startsWith("git") && c.includes(" commit"));
+  assert.ok(i >= 0 && j > i, "the format runs before the commit");
 });
