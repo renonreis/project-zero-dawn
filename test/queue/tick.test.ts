@@ -87,3 +87,20 @@ test("tick: any open bot PR that fell behind main is offered to the safe rebase"
   await tick(f.deps, { now: false });
   assert.deepEqual(offered.sort(), [45, 46]);
 });
+
+test("tick: merged bot branches are cleaned and recorded in state.json", async () => {
+  const f = fakeTick([], {});
+  f.deps.cleanBranches = async () => ["zd/apollo/guide"];
+  await tick(f.deps, { now: false });
+  const state = JSON.parse(f.written.at(-1) ?? "{}");
+  assert.deepEqual(state.deletedBranches, ["zd/apollo/guide"]);
+});
+
+test("tick: a failing branch cleanup does not stop the tick", async () => {
+  const f = fakeTick([], {});
+  f.deps.cleanBranches = async () => {
+    throw new Error("boom");
+  };
+  const r = await tick(f.deps, { now: false });
+  assert.equal(r.status, "done");
+});
