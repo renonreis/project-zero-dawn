@@ -7,11 +7,13 @@ import type { GithubClient } from "../sobeck/github.ts";
 import { type FinalRecord, type PrFact, parsePrUrl, toFinal } from "./facts.ts";
 import { evaluatePromotion, type LanePromotion } from "./promotion.ts";
 import {
+  type GitExec,
   isoDay,
   readIncidents,
   readLevelsChangedAt,
   readMergedBotPrs,
   readRepoFile,
+  readSuspects,
 } from "./read.ts";
 
 export const LEVELS_FILE = "policy/levels.json";
@@ -27,6 +29,9 @@ export type Exec = (
 
 export type PromoteDeps = {
   exec: Exec;
+  // Read-only git (fetch, log, diff, blame, show) for the suspects. Kept apart from `exec`,
+  // which only the writing steps use.
+  git: GitExec;
   client: GithubClient;
   botEnv: () => Promise<{ env: NodeJS.ProcessEnv; revoke: () => Promise<void> }>;
   now: () => Date;
@@ -118,12 +123,19 @@ export async function promote(
     const prs: PrFact[] = Number.isNaN(since.getTime())
       ? []
       : await readMergedBotPrs(client, options.repo, since);
+    const suspects = await readSuspects(client, options.repo, prs, {
+      git: deps.git,
+      cwd: options.repoRoot,
+      now,
+      records: options.records,
+    });
     evaluated = evaluatePromotion({
       repo: options.repo,
       now,
       levels: parseLevels(levelsText ?? "not json"),
       levelsChangedAt,
       incidents,
+      suspects,
       prs,
     });
   } catch (error) {

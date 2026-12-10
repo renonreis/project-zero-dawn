@@ -2,6 +2,7 @@
 // loop ends. The heading is PT-BR for the engineer; the rest is English. A GitHub read that
 // fails is named in the summary, and never stops it from being written.
 
+import type { Suspect } from "../report/suspects.ts";
 import type { NightResult } from "./night.ts";
 import type { OpenPr, RebaseResult } from "./rebase.ts";
 import type { QueueState } from "./state.ts";
@@ -17,6 +18,8 @@ export type SummaryInput = {
   states: QueueState[] | string;
   rebases: RebaseResult[];
   inbox: InboxNote[];
+  // Open suspect escapes; a string is the read error. Absent: not read.
+  suspects?: Suspect[] | string;
 };
 
 const STOP_TEXT: Record<string, string> = {
@@ -112,6 +115,21 @@ export function renderSummary(input: SummaryInput): string {
   const rebased = input.rebases.filter((r) => r.result === "rebased");
   if (rebased.length > 0)
     out.push("", `Rebased onto main by the queue: ${rebased.map((r) => `#${r.pr}`).join(", ")}.`);
+
+  if (input.suspects !== undefined) {
+    out.push("", "## Open escape suspects");
+    if (typeof input.suspects === "string") out.push(`Could not read: ${input.suspects}`);
+    else if (input.suspects.length === 0) out.push("None.");
+    else {
+      out.push(
+        "Each one blocks promotion of its lane. A code owner resolves it by labelling the PR `not-escape` (dismiss) or `escaped-bug` (confirm; SOBECK then demotes the lane).",
+        ...input.suspects.map(
+          (s) =>
+            `- [#${s.pr}](https://github.com/${repo}/pull/${s.pr}) ${s.lane}, ${s.kind}: ${s.detail}`,
+        ),
+      );
+    }
+  }
 
   out.push("", "## New MINERVA inbox notes");
   if (input.inbox.length === 0) out.push("None.");

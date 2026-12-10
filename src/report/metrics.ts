@@ -12,6 +12,7 @@ import {
   type ReportLane,
   toFinal,
 } from "./facts.ts";
+import { type Suspect, type SuspectRead, suspectsByLane } from "./suspects.ts";
 
 const DAY_MS = 86_400_000;
 
@@ -36,6 +37,15 @@ export type Metrics = {
   unknownLanePrs: { repo: string; number: number }[];
   escapesLabelled: number | null;
   incidentsError: string | undefined;
+  // Open suspect escapes (null: not read). They block promotion and never demote.
+  suspects: {
+    open: Suspect[];
+    openByLane: Record<ReportLane, number>;
+    dismissed: number;
+    confirmed: number;
+    notes: string[];
+  } | null;
+  suspectsError: string | undefined;
 };
 
 const ratio = (num: number, den: number): number | null => (den === 0 ? null : num / den);
@@ -46,13 +56,14 @@ export function computeMetrics(
   incidents: IncidentRead,
   now: Date,
   days: number,
-  options: { repo?: string } = {},
+  options: { repo?: string; suspects?: SuspectRead } = {},
 ): Metrics {
   const since = new Date(now.getTime() - days * DAY_MS);
   const inWindow = (iso: string | undefined) => {
     const t = Date.parse(iso ?? "");
     return !Number.isNaN(t) && t >= since.getTime() && t <= now.getTime();
   };
+  const suspects = options.suspects;
   const defaultRepo = (options.repo ?? "unknown").toLowerCase();
 
   const byKey = new Map(prs.map((p) => [`${p.repo}#${p.number}`, p]));
@@ -140,6 +151,16 @@ export function computeMetrics(
       ? incidents.incidents.filter((i) => i.kind === "escape").length
       : null,
     incidentsError: incidents.ok ? undefined : incidents.reasons.join("; "),
+    suspects: suspects?.ok
+      ? {
+          open: suspects.suspects,
+          openByLane: suspectsByLane(suspects.suspects),
+          dismissed: suspects.dismissed,
+          confirmed: suspects.confirmed,
+          notes: suspects.notes,
+        }
+      : null,
+    suspectsError: suspects && !suspects.ok ? suspects.reasons.join("; ") : undefined,
   };
 }
 
@@ -187,6 +208,18 @@ export function renderMarkdown(m: Metrics): string {
         "",
       );
     }
+  }
+  if (m.suspectsError !== undefined) {
+    lines.push(`Suspect escapes could not be read: ${m.suspectsError}`, "");
+  } else if (m.suspects !== null) {
+    const { open, openByLane } = m.suspects;
+    lines.push(
+      `Open suspect escapes: ${open.length} (green ${openByLane.green}, yellow ${openByLane.yellow}, red ${openByLane.red}, unknown ${openByLane.unknown}). A suspect blocks promotion of its lane until a code owner labels the PR \`not-escape\` or \`escaped-bug\`. Dismissed: ${m.suspects.dismissed}, confirmed: ${m.suspects.confirmed}.`,
+      "",
+    );
+    for (const s of open) lines.push(`- #${s.pr} (${s.lane}, ${s.kind}): ${s.detail}`);
+    for (const note of m.suspects.notes) lines.push(`- note: ${note}`);
+    if (open.length > 0 || m.suspects.notes.length > 0) lines.push("");
   }
   return lines.join("\n");
 }

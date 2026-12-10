@@ -18,7 +18,8 @@ export type LabelledPr = {
   createdAt: string;
   mergedAt: string | undefined;
   events: LabelEvent[];
-  // `reverted`: unused. `escaped-bug`: the PR that its body names with `Escape-of: #n`.
+  // `reverted`: unused. `escaped-bug`: the PR that its body names with `Escape-of: #n`;
+  // undefined when it names none, and then the labelled PR is the escape of itself.
   // `lane` comes from SOBECK's check run, and is undefined when there is none.
   target: { number: number; lane: string | undefined } | undefined;
   lane: string | undefined; // this PR's own lane (for `reverted`)
@@ -129,8 +130,10 @@ export function computeDemotions(facts: DemotionFacts): DemotionResult {
       if (ownerLabelledAt(pr.events, "escaped-bug", facts.codeOwners) === undefined) continue;
       const inWindow = later(pr.createdAt, start) || later(pr.mergedAt ?? EPOCH, start);
       if (!inWindow) continue;
-      if (pr.target === undefined) problems.push(`escape PR #${pr.number} names no Escape-of: #n`);
-      else add(`escape PR #${pr.number} of PR`, pr.target.number, pr.target.lane, seenEscapes);
+      // No `Escape-of` means the labelled PR shipped the bug itself (a suspect that an owner
+      // confirmed): its own lane takes the demotion.
+      const target = pr.target ?? { number: pr.number, lane: pr.lane };
+      add(`escape PR #${pr.number} of PR`, target.number, target.lane, seenEscapes);
     }
 
     if (problems.length > 0) {
