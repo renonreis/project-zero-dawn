@@ -169,6 +169,12 @@ The default caps live in `~/.zero-dawn/config.json`, which the engineer owns and
 - GAIA posts the status only after a run with no regression on that head.
 - A small relay workflow on the `status` event (permissions `{}`) makes SOBECK re-run when the status arrives.
 
+**As built (2026-12-10).**
+- **No relay workflow.** The bot cannot push `.github/workflows`. Every gated PR is yellow or red, so the engineer's approval re-runs SOBECK, and SOBECK checks the `eval` status at that point. If the eval status arrives after the approval, re-request the check by re-approving.
+- **Model routing is data.** It lives in `prompts/stages/routing.json`, validated strictly and loaded from the control copy. For a PR, the eval candidate takes `prompts/**` from the PR head, so routing and prompt changes are really exercised.
+- **PR code is not executed.** The runner never runs the PR's `flow.ts` or `schemas.ts` in the process that can reach the bot key. When a PR changes them, the status description says that those changes were not exercised.
+- **First baseline.** `evals/baseline.json` starts empty. Until the first baseline PR merges, every gated PR gets `eval: failure`, which fails closed.
+
 **App permission.** Posting statuses needs the GitHub App to gain **Commit statuses: write**. That is a bot-permission change, which the engineer makes in the App settings.
 
 **Known limit.** The status is exactly as trustworthy as GAIA's code and the bot key on the Mac. Model sessions never hold the token.
