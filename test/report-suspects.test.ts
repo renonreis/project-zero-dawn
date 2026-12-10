@@ -11,6 +11,7 @@ import {
   evalSuites,
   evalSuspect,
   gateCommits,
+  namedCauses,
   parseBlame,
   parseDiff,
   resolveSuspects,
@@ -21,7 +22,7 @@ import {
 } from "../src/report/suspects.ts";
 import { BOT_LOGIN } from "../src/sobeck/config.ts";
 import type { LabelEvent } from "../src/sobeck/demotion.ts";
-import { agentPr, botMessage, daysAgo, NOW, REPO } from "./report-fixtures.ts";
+import { agentPr, botMessage, daysAgo, finalRecord, NOW, REPO } from "./report-fixtures.ts";
 import { fakeClient } from "./sobeck/helpers.ts";
 
 const SHA = (c: string) => c.repeat(40);
@@ -594,4 +595,84 @@ test("evalSuspect: the only agent PR is red, so a note and no suspect", () => {
   const got = evalSuspect(suite, [5], [agentPr(5, { lane: "red" })]);
   assert.equal(got.suspect, undefined);
   assert.match(got.note ?? "", /#5, is red, so no suspect/);
+});
+
+// ---- diagnosis ----
+
+const diagRec = (over: Record<string, unknown> = {}, cause: unknown = SHA("a")) =>
+  finalRecord({
+    task: "t-1",
+    startedAt: daysAgo(2),
+    diagnosis: { route: "engineer", causeCommit: cause },
+    ...over,
+  });
+
+test("namedCauses: final records with a full sha inside the window, earliest first", () => {
+  const out = namedCauses(
+    [
+      diagRec({ startedAt: daysAgo(1) }, SHA("b")),
+      diagRec({ startedAt: daysAgo(5) }),
+      diagRec({ startedAt: daysAgo(40) }, SHA("c")), // outside the window
+      diagRec({ phase: "stage" }, SHA("c")),
+      diagRec({ kind: "eval" }, SHA("c")),
+      diagRec({}, "abc1234"), // short
+      diagRec({}, SHA("A")), // not lowercase
+      diagRec({ startedAt: "nope" }, SHA("c")),
+      finalRecord({ diagnosis: { route: "drop" } }),
+      finalRecord(),
+      null,
+      "text",
+    ],
+    NOW,
+  );
+  assert.deepEqual(
+    out.map((c) => [c.sha[0], c.task]),
+    [
+      ["a", "t-1"],
+      ["b", "t-1"],
+    ],
+  );
+});
+
+const diagWorld: World = {};
+const DIAG_PRS = (lane: string) => [
+  agentPr(5, { mergedAt: daysAgo(3), lane: lane as PrFact["lane"] }),
+];
+
+test("readSuspects: a commit named by MINERVA makes its green agent PR a diagnosis suspect, once", async () => {
+  const r = await read(diagWorld, client(), DIAG_PRS("green"), [
+    diagRec({ startedAt: daysAgo(4) }),
+    diagRec({ startedAt: daysAgo(1) }),
+  ]);
+  assert.ok(r.ok);
+  assert.deepEqual(
+    r.suspects.map((s) => [s.pr, s.kind, s.lane, s.at]),
+    [[5, "diagnosis", "green", daysAgo(4)]],
+  );
+  assert.match(
+    r.suspects[0]?.detail ?? "",
+    /MINERVA named aaaaaaa as the cause of task t-1's failure/,
+  );
+});
+
+test("readSuspects: a diagnosis sha of a red PR, an unmapped commit or a non-agent PR is ignored", async () => {
+  const red = await read(diagWorld, client(), DIAG_PRS("red"), [diagRec()]);
+  assert.ok(red.ok && red.suspects.length === 0);
+  const unmapped = await read(
+    diagWorld,
+    client({ [`GET /repos/${REPO}/commits/${SHA("e")}/pulls`]: [] }),
+    DIAG_PRS("green"),
+    [diagRec({}, SHA("e"))],
+  );
+  assert.ok(unmapped.ok && unmapped.suspects.length === 0);
+  const human = [agentPr(5, { mergedAt: daysAgo(3), author: "someone" })];
+  const notAgent = await read(diagWorld, client(), human, [diagRec()]);
+  assert.ok(notAgent.ok && notAgent.suspects.length === 0);
+});
+
+test("readSuspects: an owner label resolves a diagnosis suspect like any other", async () => {
+  const c = client(eventsRoute(labelEvent("labeled", "not-escape", "renonreis")));
+  const r = await read(diagWorld, c, DIAG_PRS("yellow"), [diagRec()]);
+  assert.ok(r.ok);
+  assert.deepEqual([r.suspects.length, r.dismissed], [0, 1]);
 });

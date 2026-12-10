@@ -815,7 +815,7 @@ test("diagnosis: the prompt holds only the task, the failing stage, the errors a
   assert.match(prompt, /## Run records\n\{"runId"[\s\S]*"stage":"develop"/);
   assert.deepEqual(
     [...prompt.matchAll(/^## (.+)$/gm)].map((m) => m[1]),
-    ["Task", "Failing stage", "Last errors", "Run records"],
+    ["Task", "Failing stage", "Last errors", "Run records", "Recent commits on main"],
   );
   assert.ok(!prompt.includes("<diff"));
 });
@@ -843,6 +843,147 @@ test("diagnosis: the errors and the records are capped", async () => {
     assert.ok(errors.length <= 4000, `errors ${errors.length}`);
     assert.ok(records.length <= 8000, `records ${records.length}`);
   }
+});
+
+const C40 = (c: string) => c.repeat(40);
+const logLine = (c: string, subject: string) => `${C40(c)} ${subject}`;
+
+test("schemas: parseFinding takes an optional causeCommit of 7 to 40 lowercase hex characters", () => {
+  const base = { cause: "c", evidence: ["e"], route: "engineer" };
+  const parse = (extra: Record<string, unknown>) =>
+    parseFinding(JSON.stringify({ ...base, ...extra }));
+  const none = parse({});
+  assert.ok(none.ok && !("causeCommit" in none.value));
+  const nul = parse({ causeCommit: null });
+  assert.ok(nul.ok && !("causeCommit" in nul.value));
+  for (const good of ["abcdef1", C40("a")]) {
+    const r = parse({ causeCommit: good });
+    assert.ok(r.ok && r.value.causeCommit === good, good);
+  }
+  for (const bad of ["abcdef", `${C40("a")}a`, "ABCDEF1", "xyzxyzx", "", 12, ["abcdef1"]]) {
+    const r = parse({ causeCommit: bad });
+    assert.ok(!r.ok && r.errors.some((e) => e.startsWith("causeCommit")), String(bad));
+  }
+});
+
+test("diagnosis: the prompt lists the last 30 first-parent commits of origin/main, capped", async () => {
+  const f = failingFlow({ finals: { diagnose: [finding()] } });
+  const real = f.deps.exec;
+  const seen: string[][] = [];
+  f.deps.exec = (cmd, args, o) => {
+    if (cmd === "git" && args[0] === "log") {
+      seen.push(args);
+      return {
+        status: 0,
+        stdout: `${logLine("a", "feat: one")}\nnoise line\n${logLine("b", `x${"y".repeat(500)}`)}\n`,
+        stderr: "",
+      };
+    }
+    return real(cmd, args, o);
+  };
+  await failRun(f);
+  const prompt = diagCalls(f)[0]?.args.at(-1) ?? "";
+  const section = prompt.split("## Recent commits on main\n")[1] ?? "";
+  const rows = section.split("\n");
+  assert.equal(rows[0], logLine("a", "feat: one"));
+  assert.equal(rows.length, 2, "a line that is not `<sha> <subject>` is dropped");
+  assert.ok((rows[1] ?? "").length <= 41 + 200);
+  assert.deepEqual(seen[0], ["log", "--first-parent", "-n30", "--format=%H %s", "origin/main"]);
+
+  const many = failingFlow({ finals: { diagnose: [finding()] } });
+  const realMany = many.deps.exec;
+  many.deps.exec = (cmd, args, o) =>
+    cmd === "git" && args[0] === "log"
+      ? {
+          status: 0,
+          stdout: Array.from({ length: 30 }, () => logLine("c", "s".repeat(190))).join("\n"),
+          stderr: "",
+        }
+      : realMany(cmd, args, o);
+  await failRun(many);
+  const big = (diagCalls(many)[0]?.args.at(-1) ?? "").split("## Recent commits on main\n")[1] ?? "";
+  assert.ok(big.length <= 4000, `commits ${big.length}`);
+  assert.ok(big.split("\n").length < 30);
+});
+
+test("diagnosis: the commit list says unavailable when git fails or throws", async () => {
+  for (const fail of [
+    () => ({ status: 1, stdout: "", stderr: "no ref" }),
+    () => {
+      throw new Error("boom");
+    },
+  ]) {
+    const f = failingFlow({ finals: { diagnose: [finding()] } });
+    const real = f.deps.exec;
+    f.deps.exec = (cmd, args, o) =>
+      cmd === "git" && args[0] === "log" ? fail() : real(cmd, args, o);
+    assert.equal(await failRun(f), "stage_failed");
+    const prompt = diagCalls(f)[0]?.args.at(-1) ?? "";
+    assert.match(prompt, /## Recent commits on main\nunavailable$/);
+    assert.equal(diagCalls(f).length, 1);
+  }
+});
+
+// Makes git answer for the cause commit: `full` for rev-parse (undefined: not found), and
+// `ancestor` for merge-base.
+function causeFake(
+  named: string,
+  git: { full?: string; ancestor?: boolean; throws?: boolean },
+  route: Record<string, unknown> = {},
+) {
+  const f = failingFlow({ finals: { diagnose: [finding({ causeCommit: named, ...route })] } });
+  const real = f.deps.exec;
+  const calls: string[][] = [];
+  const logged: string[] = [];
+  f.deps.log = (l) => logged.push(l);
+  f.deps.exec = (cmd, args, o) => {
+    if (cmd === "git" && args.includes("--verify")) {
+      calls.push(args);
+      if (git.throws) throw new Error("boom");
+      return git.full === undefined
+        ? { status: 1, stdout: "", stderr: "" }
+        : { status: 0, stdout: `${git.full}\n`, stderr: "" };
+    }
+    if (cmd === "git" && args[0] === "merge-base") {
+      calls.push(args);
+      return { status: git.ancestor ? 0 : 1, stdout: "", stderr: "" };
+    }
+    return real(cmd, args, o);
+  };
+  return { f, calls, logged };
+}
+
+test("diagnosis: a causeCommit that resolves and is on origin/main goes into the record, on every route", async () => {
+  for (const route of [{}, { route: "drop" }, { route: "fix_task", fixGoal: "do it" }]) {
+    const { f, calls } = causeFake("abcdef1", { full: C40("a"), ancestor: true }, route);
+    await failRun(f);
+    assert.equal((diagOf(f) as Diag & { causeCommit?: string }).causeCommit, C40("a"));
+    assert.deepEqual(calls[0], ["rev-parse", "--verify", "--quiet", "abcdef1^{commit}"]);
+    assert.deepEqual(calls[1], ["merge-base", "--is-ancestor", C40("a"), "origin/main"]);
+  }
+});
+
+test("diagnosis: a causeCommit that does not resolve, is not on main, or breaks git is left out", async () => {
+  const cases = [
+    { git: { full: undefined }, why: /not a commit here/ },
+    { git: { full: C40("a"), ancestor: false }, why: /not on origin\/main/ },
+    { git: { full: "not-a-sha", ancestor: true }, why: /not a commit here/ },
+    { git: { throws: true }, why: /could not be checked/ },
+  ];
+  for (const c of cases) {
+    const { f, logged } = causeFake("abcdef1", c.git);
+    assert.equal(await failRun(f), "stage_failed");
+    const d = diagOf(f);
+    assert.ok(!("causeCommit" in d));
+    assert.equal(d.route, "engineer");
+    assert.ok(
+      logged.some((l) => c.why.test(l)),
+      logged.join("|"),
+    );
+  }
+  const none = failingFlow({ finals: { diagnose: [finding()] } });
+  await failRun(none);
+  assert.ok(!("causeCommit" in diagOf(none)));
 });
 
 test("diagnosis: never after usage_limit, cap_reached or lane_exceeded", async () => {
