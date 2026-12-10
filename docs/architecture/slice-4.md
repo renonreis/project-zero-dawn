@@ -173,6 +173,14 @@ Each PR of this slice adds its behaviour-changing and safety-relevant choices he
 - Triggers: moving a package between dependency sections counts as new, and only top-level `exports` and `bin` keys are compared. A removed manifest or public-API file never triggers. A manifest over 1 MB is unreadable, so it raises.
 - **Gap found:** `policy/ownership.json` gives no function `prompts/**`, so a bot commit there is red, and a bot-authored yellow PR cannot exist in this repo yet. PR 5 must close this before F4.4 can ever qualify.
 
+**PR 5, wiring.**
+- `prompts/**` is owned by `poseidon` and `aether`, following the JSM workflow, where `audit` creates the agents' context and `sync` maintains it. The engineer decided this on 2026-12-10. `review.md` and `routing.json` stay red.
+- The feature flow's architect plans files only under `src/`, and `src/**` is never yellow here, so in this repo only single-task runs can produce a yellow PR today.
+- The night loop's PR step runs only when the task loop ends with no ready task, or after failed runs in a row. A cap or a usage limit skips it. Each review or eval counts as one run against the caps.
+- The night loop decides "yellow" from SOBECK's own verdict on the head. A PR with no verdict yet is skipped and listed in the summary.
+- Any bot status counts as "already reviewed", including a `failure` posted for a budget reason. Only the engineer's `--again` re-runs it, and an approval still clears the PR.
+- `YELLOW_AUTO_ENABLED` is on. Yellow stays held until a promotion PR sets yellow 3, and a test pins that.
+
 ## PR plan
 
 | # | PR | Lane |
