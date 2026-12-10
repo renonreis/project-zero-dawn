@@ -2,7 +2,8 @@ import { laneOfDiff } from "../policy/lane.ts";
 import type { OwnershipLoad } from "../policy/ownership.ts";
 import { LANES_BY_RISK, type Lane, type PolicyLoad } from "../policy/policy.ts";
 import { type CommitFacts, checkCommits } from "./commits.ts";
-import { BRANCH_PATTERN, MAX_FILES, YELLOW_AUTO_LEVEL, YELLOW_LEVEL } from "./config.ts";
+import { BRANCH_PATTERN, MAX_FILES, YELLOW_AUTO_ENABLED } from "./config.ts";
+import type { EffectiveLevels } from "./demotion.ts";
 import { type GhFile, mapFile } from "./files.ts";
 import { judgeThread, type ThreadFacts } from "./thread.ts";
 
@@ -31,6 +32,7 @@ export type PrFacts = {
   defaultBranch: string;
   headRepo: string; // owner/name the head branch lives in (differs for forks)
   repo: string; // this repo, owner/name
+  levels: EffectiveLevels; // effective levels of green and yellow (file level minus demotions)
 };
 
 export type PerFile = { path: string; lane: Lane; reason: string };
@@ -41,6 +43,7 @@ export type Verdict = {
   reasons: string[];
   labels: string[];
   perFile: PerFile[];
+  levels: { green: number; yellow: number };
 };
 
 function rank(lane: Lane): number {
@@ -53,6 +56,7 @@ const failClosed = (reason: string): Verdict => ({
   reasons: [reason],
   labels: ["lane:red"],
   perFile: [],
+  levels: { green: 1, yellow: 1 },
 });
 
 // Does a code owner's approval stand on the current head?
@@ -145,16 +149,23 @@ function judge(facts: PrFacts): Verdict {
       facts.codeOwners.some((o) => o.toLowerCase() === author));
 
   const judged: Lane = lane as Lane; // `lane` changes inside raise(); TS cannot see it
+  const { levels } = facts;
+  const why = levels.reasons.length > 0 ? `demoted: ${levels.reasons.join("; ")}` : "file level";
   let cleared: boolean;
-  if (judged === "green" && trusted) {
+  if (judged === "green" && trusted && levels.green >= 2) {
     cleared = true;
     reasons.push("green: no approval needed");
-  } else if (judged === "yellow" && YELLOW_LEVEL >= YELLOW_AUTO_LEVEL) {
+  } else if (judged === "yellow" && levels.yellow >= 3 && YELLOW_AUTO_ENABLED) {
     cleared = true;
     reasons.push("yellow: cleared by its autonomy level");
   } else {
-    if (judged === "green")
+    if (judged === "green" && !trusted) {
       reasons.push("green from an untrusted author or a fork: needs approval");
+    } else if (judged === "green") {
+      reasons.push(`green at N${levels.green} (${why}): needs approval`);
+    } else if (judged === "yellow") {
+      reasons.push(`yellow at N${levels.yellow} (${why}): needs approval`);
+    }
     const approval = codeOwnerApproval(facts.reviews, facts.headSha, facts.codeOwners);
     cleared = approval.approved;
     reasons.push(
@@ -166,7 +177,14 @@ function judge(facts: PrFacts): Verdict {
 
   const labels = [`lane:${lane}`];
   if (fn !== undefined) labels.push(`zd:${fn}`);
-  return { lane, cleared, reasons, labels, perFile };
+  return {
+    lane,
+    cleared,
+    reasons,
+    labels,
+    perFile,
+    levels: { green: levels.green, yellow: levels.yellow },
+  };
 }
 
 // Pure and total: it never throws, and any surprise gives red and not cleared.
@@ -195,6 +213,10 @@ export function verdictSummary(verdict: Verdict): string {
     lines.push(`| ${cell(f.path)} | ${f.lane} | ${cell(f.reason)} |`);
   }
   if (sorted.length > MAX_ROWS) lines.push("", `${sorted.length - MAX_ROWS} more files not shown.`);
+  lines.push(
+    "",
+    `Effective levels: green N${verdict.levels.green}, yellow N${verdict.levels.yellow}`,
+  );
   lines.push("", ...verdict.reasons.map((r) => `- ${cell(r)}`));
   return lines.join("\n");
 }

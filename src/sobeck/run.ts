@@ -1,14 +1,19 @@
+import type { LevelsLoad } from "../policy/levels.ts";
 import type { OwnershipLoad } from "../policy/ownership.ts";
 import type { PolicyLoad } from "../policy/policy.ts";
 import { parseCodeOwners } from "./codeowners.ts";
 import type { CommitFacts, CommitFile } from "./commits.ts";
 import {
   BOT_LOGIN,
+  BRANCH_PATTERN,
   CHECK_NAME,
+  GATE_EXTERNAL_ID,
   MAX_COMMITS,
   MAX_TEST_FILES,
   MAX_THREAD_FILE_BYTES,
 } from "./config.ts";
+import { type EffectiveLevels, failedLevels, resolveLevels } from "./demotion.ts";
+import { readDemotions } from "./demotion-read.ts";
 import type { GhFile } from "./files.ts";
 import { type GithubClient, GithubError } from "./github.ts";
 import { isTestFile, selectSpec, type ThreadFacts } from "./thread.ts";
@@ -21,6 +26,7 @@ export type RunInput = {
   payload: unknown;
   policy: PolicyLoad; // from the checked-out base branch
   ownership: OwnershipLoad; // from the checked-out base branch
+  levels: LevelsLoad; // `policy/levels.json` from the checked-out base branch
   codeOwnersText: string | undefined; // `.github/CODEOWNERS` from the checked-out base branch
   log?: (message: string) => void;
 };
@@ -37,7 +43,7 @@ type GhPull = {
 
 // Marks the check runs this gate owns, so a run named `sobeck` from another source is
 // never mistaken for ours.
-const EXTERNAL_ID = "sobeck-gate";
+const EXTERNAL_ID = GATE_EXTERNAL_ID;
 
 const ENABLE_AUTO_MERGE = `mutation($id: ID!) {
   enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: REBASE }) { clientMutationId }
@@ -226,6 +232,17 @@ async function readThread(
   return facts;
 }
 
+// Effective levels from the base branch. Never throws: any problem gives N1 in every lane.
+async function readLevels(input: RunInput, baseRef: string): Promise<EffectiveLevels> {
+  try {
+    const owners = parseCodeOwners(input.codeOwnersText);
+    const result = await readDemotions(input.client, input.repo, baseRef, owners);
+    return resolveLevels(input.levels, input.repo, result);
+  } catch (error) {
+    return failedLevels(`levels error: ${String(error)}: every lane at N1`);
+  }
+}
+
 type Judged = { pull: GhPull; verdict: ReturnType<typeof computeVerdict> };
 
 // Reads one PR and computes its verdict. No writes.
@@ -233,6 +250,7 @@ async function evaluate(
   input: RunInput,
   pullNumber: number,
   defaultBranch: string,
+  levels: EffectiveLevels,
 ): Promise<Judged> {
   const { client, repo } = input;
   const pull = await client.rest<GhPull>("GET", `/repos/${repo}/pulls/${pullNumber}`);
@@ -264,8 +282,24 @@ async function evaluate(
     defaultBranch,
     headRepo: pull.head.repo?.full_name ?? "",
     repo,
+    levels,
   });
   return { pull, verdict };
+}
+
+// API merges do not trigger GitHub's auto-delete, so SOBECK removes the head branch of
+// its own merge, but only a zd/<function>/<slug> branch of this repo. A failure only warns.
+async function deleteBranch(input: RunInput, pull: GhPull): Promise<void> {
+  const log = input.log ?? (() => {});
+  const ref = pull.head.ref;
+  const sameRepo = pull.head.repo?.full_name?.toLowerCase() === input.repo.toLowerCase();
+  if (!sameRepo || !BRANCH_PATTERN.test(ref)) return;
+  try {
+    await input.client.rest("DELETE", `/repos/${input.repo}/git/refs/heads/${ref}`);
+    log(`deleted branch ${ref}`);
+  } catch (error) {
+    log(`warning: could not delete branch ${ref}: ${String(error)}`);
+  }
 }
 
 async function applyVerdict(input: RunInput, judged: Judged): Promise<void> {
@@ -301,6 +335,7 @@ async function applyVerdict(input: RunInput, judged: Judged): Promise<void> {
           sha: pull.head.sha,
         });
         log(`merged PR #${pull.number} (rebase): already clean`);
+        await deleteBranch(input, pull);
       } catch (mergeError) {
         log(`warning: could not merge a clean green PR: ${String(mergeError)}`);
       }
@@ -343,8 +378,9 @@ export async function run(input: RunInput): Promise<number> {
         "SOBECK is re-evaluating this commit.",
       );
       const defaultBranch = String(asRecord(payload.repository).default_branch ?? "main");
+      const levels = await readLevels(input, defaultBranch);
       const judged: Judged[] = [];
-      for (const p of open) judged.push(await evaluate(input, p.number, defaultBranch));
+      for (const p of open) judged.push(await evaluate(input, p.number, defaultBranch, levels));
 
       // The files and reviews must belong to the commit being judged.
       for (const { pull } of judged) {
