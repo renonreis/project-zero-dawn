@@ -13,7 +13,8 @@
     "format": "biome format --write .",
     "ruleset:apply": "node src/ruleset/apply.ts",
     "bot": "node src/gaia/bot.ts",
-    "setup": "git config core.hooksPath githooks"
+    "setup": "git config core.hooksPath githooks",
+    "gaia": "node src/gaia/main.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.7",

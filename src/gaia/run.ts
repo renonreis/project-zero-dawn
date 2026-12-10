@@ -1,0 +1,348 @@
+// GAIA v0 (F1.7): runs one task from spec to PR. Code decides every step; the model
+// only edits files inside a fresh worktree.
+
+import { randomUUID } from "node:crypto";
+import { compressOutput } from "../hooks/decide.ts";
+import { laneOfDiff } from "../policy/lane.ts";
+import { LANES_BY_RISK, type Lane, loadPolicyFile } from "../policy/policy.ts";
+import { addedLinesByFile, parseNameStatus, withAddedLines } from "./diff.ts";
+import { scrubbedEnv, seatbeltProfile } from "./sandbox.ts";
+import { emptyStats, foldEvent, isUsageLimit, type StreamStats } from "./stream.ts";
+import { buildPrompt, type Task } from "./task.ts";
+
+export type Exec = (
+  cmd: string,
+  args: string[],
+  opts?: { cwd?: string; env?: NodeJS.ProcessEnv; input?: string },
+) => { status: number; stdout: string; stderr: string };
+
+export type ClaudeRun = (opts: {
+  args: string[];
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  wallMs: number;
+  onLine: (line: string) => boolean; // return false to kill the process (cap reached)
+}) => Promise<{ exitCode: number; stderr: string; killed: boolean }>;
+
+export type Deps = {
+  exec: Exec;
+  claude: ClaudeRun;
+  readFile: (path: string) => string;
+  writeFile: (path: string, text: string) => void;
+  appendLog: (record: object) => void;
+  exists: (path: string) => boolean;
+  botEnv: () => Promise<{ env: NodeJS.ProcessEnv; revoke: () => Promise<void> }>;
+  now: () => Date;
+  log: (message: string) => void;
+};
+
+export type Paths = {
+  repo: string; // the engineer's checkout, where git worktrees are created
+  control: string; // pinned copy of origin/main: hooks, policy, settings, sandbox
+  worktrees: string; // parent folder for run worktrees
+  backoff: string; // file holding the time before which no run may start
+  logDir: string; // denials logs
+};
+
+export type Outcome =
+  | "pr_opened"
+  | "done_when_failed"
+  | "lane_exceeded"
+  | "cap_reached"
+  | "usage_limit"
+  | "no_changes"
+  | "error";
+
+const rank = (lane: Lane) => LANES_BY_RISK.length - LANES_BY_RISK.indexOf(lane);
+
+function must(r: ReturnType<Exec>, what: string): string {
+  if (r.status !== 0)
+    throw new Error(`${what} failed: ${compressOutput(r.stderr || r.stdout, 10, 600)}`);
+  return r.stdout;
+}
+
+export async function runTask(task: Task, paths: Paths, deps: Deps): Promise<Outcome> {
+  const { exec, log } = deps;
+  const runId = `${deps.now().toISOString().replace(/[:.]/g, "-")}-${task.id}`;
+  const branch = `zd/${task.function}/${task.id}`;
+  const worktree = `${paths.worktrees}/${runId}`;
+  const sessionId = randomUUID();
+  const started = deps.now();
+  let stats: StreamStats = emptyStats();
+  let retries = 0;
+  let outcome: Outcome = "error";
+  let pr: string | undefined;
+  let controlSha: string | undefined;
+  let detail: string | undefined;
+
+  const base = {
+    runId,
+    function: task.function,
+    task: task.id,
+    lane: task.lane,
+    model: task.model,
+  };
+  try {
+    if (deps.exists(paths.backoff)) {
+      const until = new Date(deps.readFile(paths.backoff).trim());
+      if (!Number.isNaN(until.getTime()) && until > deps.now()) {
+        outcome = "usage_limit";
+        detail = `backing off until ${until.toISOString()}`;
+        log(detail);
+        return outcome;
+      }
+    }
+
+    // 1. Refresh the pinned control copy of main. Every gate-side step runs from it.
+    must(exec("git", ["fetch", "-q", "origin"], { cwd: paths.repo }), "git fetch");
+    if (deps.exists(paths.control)) {
+      must(
+        exec("git", ["checkout", "-q", "--detach", "origin/main"], { cwd: paths.control }),
+        "control update",
+      );
+    } else {
+      must(
+        exec("git", ["worktree", "add", "-q", "--detach", paths.control, "origin/main"], {
+          cwd: paths.repo,
+        }),
+        "control create",
+      );
+    }
+    controlSha = must(
+      exec("git", ["rev-parse", "HEAD"], { cwd: paths.control }),
+      "rev-parse",
+    ).trim();
+    deps.appendLog({ ...base, phase: "started", startedAt: started.toISOString(), controlSha });
+
+    // 2. A fresh worktree on the task branch, with dependencies installed.
+    must(
+      exec("git", ["worktree", "add", "-q", "-b", branch, worktree, "origin/main"], {
+        cwd: paths.repo,
+      }),
+      "worktree add",
+    );
+    must(
+      exec("pnpm", ["install", "--frozen-lockfile", "--silent"], { cwd: worktree }),
+      "pnpm install",
+    );
+
+    // 3. The prompt: goal, effort, done when, and only the declared context.
+    const contextFiles = task.context.map((path) => ({
+      path,
+      text: deps.readFile(`${worktree}/${path}`),
+    }));
+    const env: NodeJS.ProcessEnv = {
+      ...scrubbedEnv(process.env),
+      ZD_RUN_ID: runId,
+      ZD_TASK_LANE: task.lane,
+      ZD_CONTROL_DIR: paths.control,
+      ZD_WORKTREE: worktree,
+      ZD_LOG_DIR: paths.logDir,
+      CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+      CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
+    };
+    const common = [
+      "-p",
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--model",
+      task.model,
+      "--max-turns",
+      String(task.caps.turns),
+      "--permission-mode",
+      "dontAsk",
+      "--setting-sources",
+      "project",
+      "--settings",
+      `${paths.control}/src/gaia/run-settings.json`,
+    ];
+
+    let prompt = buildPrompt(task, contextFiles);
+    let first = true;
+    const deadline = started.getTime() + task.caps.wallMinutes * 60_000;
+    for (;;) {
+      // 4. One model session (or a resume with only the compressed failure).
+      let capHit = false;
+      const session = await deps.claude({
+        args: [
+          ...common,
+          ...(first ? ["--session-id", sessionId] : ["--resume", sessionId]),
+          prompt,
+        ],
+        cwd: worktree,
+        env,
+        wallMs: Math.max(0, deadline - deps.now().getTime()),
+        onLine: (line) => {
+          stats = foldEvent(stats, line);
+          if (stats.usage.output > task.caps.outputTokens) capHit = true;
+          return !capHit;
+        },
+      });
+      first = false;
+      if (isUsageLimit(stats, session.stderr)) {
+        const until = new Date(deps.now().getTime() + 60 * 60_000);
+        deps.writeFile(paths.backoff, until.toISOString());
+        outcome = "usage_limit";
+        detail = "usage limit signal; no new run before the back-off time";
+        return outcome;
+      }
+      if (capHit || session.killed || stats.result?.subtype === "error_max_turns") {
+        outcome = "cap_reached";
+        detail = session.killed ? "wall time" : capHit ? "output tokens" : "turns";
+        return outcome;
+      }
+
+      // 5. Lane of the change, judged by the control copy's policy. Nothing from the
+      // worktree runs if the change went above the task's lane.
+      must(exec("git", ["add", "-A"], { cwd: worktree }), "git add");
+      const names = must(
+        exec("git", ["diff", "--cached", "--name-status", "-M", "-z", "origin/main"], {
+          cwd: worktree,
+        }),
+        "git diff",
+      );
+      const entries = parseNameStatus(names);
+      if (entries.length === 0) {
+        outcome = "no_changes";
+        return outcome;
+      }
+      const patch = must(
+        exec("git", ["diff", "--cached", "-U0", "--no-color", "origin/main"], { cwd: worktree }),
+        "git diff -U0",
+      );
+      const lane = laneOfDiff(
+        loadPolicyFile(`${paths.control}/policy/risk.json`),
+        withAddedLines(entries, addedLinesByFile(patch)),
+      );
+      if (rank(lane.lane) > rank(task.lane)) {
+        outcome = "lane_exceeded";
+        detail = lane.reason;
+        return outcome;
+      }
+
+      // 6. The executable definition of done, sandboxed, with a scrubbed environment.
+      const failures: string[] = [];
+      for (const check of task.doneWhen) {
+        const r = exec(
+          "sandbox-exec",
+          ["-p", seatbeltProfile(worktree), "/bin/sh", "-c", check.run],
+          { cwd: worktree, env: scrubbedEnv(process.env) },
+        );
+        if (r.status !== 0)
+          failures.push(`## ${check.label}\n${compressOutput(`${r.stdout}\n${r.stderr}`)}`);
+      }
+      if (failures.length === 0) break;
+      if (retries >= task.caps.retries) {
+        outcome = "done_when_failed";
+        detail = failures.map((f) => f.split("\n")[0]).join("; ");
+        return outcome;
+      }
+      retries++;
+      prompt = `These done-when checks fail. Fix them.\n\n${compressOutput(failures.join("\n\n"), 80, 2000)}`;
+      log(`retry ${retries}: ${failures.length} check(s) failing`);
+    }
+
+    // 7. GAIA commits, pushes and opens the PR as the bot, with the hooks from main.
+    const bot = await deps.botEnv();
+    try {
+      const botEnv = {
+        ...bot.env,
+        ZD_FUNCTION: task.function,
+        ZD_RUN_ID: runId,
+        ZD_SPEC: task.spec,
+        ZD_TASK_LANE: task.lane,
+        ZD_MODEL: task.model,
+      };
+      const hooks = `core.hooksPath=${paths.control}/githooks`;
+      must(
+        exec("git", ["-c", hooks, "commit", "-q", "-m", `${task.function}: ${task.id}`], {
+          cwd: worktree,
+          env: botEnv,
+        }),
+        "commit",
+      );
+      must(
+        exec("git", ["-c", hooks, "push", "-q", "-u", "origin", branch], {
+          cwd: worktree,
+          env: botEnv,
+        }),
+        "push",
+      );
+      const body = [
+        "## Goal",
+        task.goal,
+        "",
+        "## Done when (checked by GAIA)",
+        ...task.doneWhen.map((c) => `- [x] ${c.label}`),
+        "",
+        `Run \`${runId}\`, spec \`${task.spec}\`, model \`${task.model}\`, retries ${retries}.`,
+      ].join("\n");
+      pr = must(
+        exec(
+          "gh",
+          [
+            "pr",
+            "create",
+            "--base",
+            "main",
+            "--head",
+            branch,
+            "--title",
+            `${task.function.toUpperCase()}: ${task.id}`,
+            "--label",
+            `lane:${task.lane}`,
+            "--label",
+            `zd:${task.function}`,
+            "--body",
+            body,
+          ],
+          { cwd: worktree, env: botEnv },
+        ),
+        "gh pr create",
+      )
+        .trim()
+        .split("\n")
+        .pop();
+    } finally {
+      await bot.revoke();
+    }
+    outcome = "pr_opened";
+    return outcome;
+  } catch (error) {
+    outcome = "error";
+    detail = error instanceof Error ? error.message : String(error);
+    return outcome;
+  } finally {
+    // 8. One final record, whatever happened.
+    let denials: unknown[] = [];
+    const denialFile = `${paths.logDir}/${runId}.denials.jsonl`;
+    if (deps.exists(denialFile)) {
+      denials = deps
+        .readFile(denialFile)
+        .split("\n")
+        .filter((l) => l !== "")
+        .map((l) => JSON.parse(l));
+    }
+    deps.appendLog({
+      ...base,
+      phase: "final",
+      startedAt: started.toISOString(),
+      controlSha,
+      tokens: { ...stats.usage, source: stats.usageSource },
+      toolCalls: stats.toolCalls,
+      turns: stats.turns,
+      durationMs: deps.now().getTime() - started.getTime(),
+      retries,
+      hookDenials: denials,
+      outcome,
+      detail,
+      pr,
+      worktree,
+    });
+    if (outcome === "pr_opened") {
+      exec("git", ["worktree", "remove", "--force", worktree], { cwd: paths.repo });
+    }
+    log(`${outcome}${detail ? `: ${detail}` : ""}${pr ? ` ${pr}` : ""}`);
+  }
+}

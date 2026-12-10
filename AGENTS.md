@@ -10,6 +10,7 @@ Project Zero Dawn is an agent factory. Read `docs/scope/scope.md` before you cha
 - `pnpm test`: run the tests with `node --test`.
 - `pnpm format`: format the code with Biome, in place.
 - `pnpm bot <command> [args...]`: run one command as the bot (`git commit`, `git push`, `gh pr create`). It mints a 1-hour token from the Keychain key, limited to this repo, and revokes it after.
+- `pnpm gaia run <task-id>`: run the task in `~/.zero-dawn/tasks/<task-id>.json` from worktree to PR. Only the engineer starts runs (A4: no night loops before slice 3).
 - `pnpm ruleset:apply [--dry-run]`: apply `.github/rulesets/main.json` to GitHub. Only the engineer runs it, or tells you to.
 
 ## Rules
