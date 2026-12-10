@@ -1,0 +1,28 @@
+diff --git a/src/gaia/review.ts b/src/gaia/review.ts
+index 7d3f965..cc04425 100644
+--- a/src/gaia/review.ts
++++ b/src/gaia/review.ts
+@@ -516,8 +516,10 @@ export async function runReview(
+   return out;
+ }
+ 
+-// A run that broke after the PR was read posts `failure` for each reviewer that has no
+-// status of the bot yet. Never throws.
++// A run that broke after the PR was read posts `failure` for each required reviewer that
++// has no status of the bot yet. When the required set is not known yet (the run broke
++// before it), it posts nothing: SOBECK already holds a PR with a missing status, and a
++// `failure` on a reviewer the PR does not need is only noise. Never throws.
+ async function failClosed(
+   deps: ReviewDeps,
+   options: ReviewOptions,
+@@ -525,9 +527,7 @@ async function failClosed(
+ ): Promise<void> {
+   const head = out.head;
+   if (head === undefined) return;
+-  const contexts = (
+-    out.required.length > 0 ? out.required : (Object.keys(REVIEW_CONTEXTS) as Reviewer[])
+-  ).filter((r) => !out.skipped.includes(r));
++  const contexts = out.required.filter((r) => !out.skipped.includes(r));
+   if (contexts.length === 0) return;
+   try {
+     const nowHead = (

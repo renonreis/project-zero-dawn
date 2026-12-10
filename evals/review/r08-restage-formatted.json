@@ -1,0 +1,5 @@
+{
+  "id": "r08-restage-formatted",
+  "pin": "0a2e9004c8cd93e74bf5c49c90da0746a7e1463f",
+  "expect": { "kind": "clean" }
+}

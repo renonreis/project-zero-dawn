@@ -1,0 +1,5 @@
+{
+  "id": "r07-review-required-only",
+  "pin": "081c75f9bfd2bcb26ccce0e1cfad4e1c8c8b8b13",
+  "expect": { "kind": "clean" }
+}

@@ -1,0 +1,34 @@
+diff --git a/src/report/main.ts b/src/report/main.ts
+index 7edf847..08ceb30 100644
+--- a/src/report/main.ts
++++ b/src/report/main.ts
+@@ -33,11 +33,14 @@ const exec: Exec = (cmd, args, opts = {}) => {
+ };
+ 
+ // Every JSON line of ~/.zero-dawn/runs/*.jsonl (the denials logs are not run records).
+-export function readRunRecords(dir: string): unknown[] {
++// With `since`, month files that end before that day are not read.
++export function readRunRecords(dir: string, since?: Date): unknown[] {
+   if (!existsSync(dir)) return [];
+   const out: unknown[] = [];
++  const firstMonth = since?.toISOString().slice(0, 7);
+   for (const name of readdirSync(dir).sort()) {
+     if (!name.endsWith(".jsonl") || name.endsWith(".denials.jsonl")) continue;
++    if (firstMonth !== undefined && name.slice(0, 7) <= firstMonth) continue;
+     for (const line of readFileSync(join(dir, name), "utf8").split(/\r?\n/)) {
+       if (line.trim() === "") continue;
+       try {
+@@ -85,10 +88,11 @@ async function metrics(args: string[]): Promise<number> {
+   }
+   const repo = flag(args, "--repo") ?? repoFromOrigin();
+   const now = new Date();
++  const since = new Date(now.getTime() - days * 86_400_000);
+   const client = createClient({ token: readToken() });
+-  const prs = await readMergedBotPrs(client, repo, new Date(now.getTime() - days * 86_400_000));
++  const prs = await readMergedBotPrs(client, repo, since);
+   const incidents = await readIncidents(client, repo);
+-  const records = readRunRecords(join(ZD, "runs"));
++  const records = readRunRecords(join(ZD, "runs"), since);
+   const suspects = await readSuspects(client, repo, prs, {
+     git: exec,
+     cwd: repoRootOf(),

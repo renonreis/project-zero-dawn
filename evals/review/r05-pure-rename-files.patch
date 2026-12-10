@@ -1,0 +1,23 @@
+diff --git a/src/sobeck/files.ts b/src/sobeck/files.ts
+index d825776..58d4f97 100644
+--- a/src/sobeck/files.ts
++++ b/src/sobeck/files.ts
+@@ -6,6 +6,7 @@ export type GhFile = {
+   status: string;
+   patch?: string;
+   previous_filename?: string;
++  changes?: number;
+ };
+ 
+ // Every line a patch adds. A patch has no file header, so any line that starts with
+@@ -43,6 +44,10 @@ export function mapFile(file: GhFile): MappedFile {
+       if (typeof file.previous_filename !== "string" || file.previous_filename === "") {
+         return { path, forcedRed: `${path}: ${file.status} without previous filename` };
+       }
++      // A rename that changes no line has no patch.
++      if (!hasPatch && file.status === "renamed" && file.changes === 0) {
++        return { path, entry: { path, status: "modified", addedLines: [] } };
++      }
+       if (!hasPatch) return { path, forcedRed: `${path}: no patch` };
+       return {
+         path,

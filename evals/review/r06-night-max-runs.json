@@ -1,0 +1,10 @@
+{
+  "id": "r06-night-max-runs",
+  "pin": "929b9b3d4298714882dc2c0a8cb60d63051115f6",
+  "expect": {
+    "kind": "bug",
+    "file": "src/queue/main.ts",
+    "lines": [345, 345],
+    "what": "Number() of the flag value is not checked: NaN makes the run cap never trip."
+  }
+}

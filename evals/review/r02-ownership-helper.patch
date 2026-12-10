@@ -1,0 +1,36 @@
+diff --git a/src/gaia/flow-run.ts b/src/gaia/flow-run.ts
+index 4924e6b..d28296a 100644
+--- a/src/gaia/flow-run.ts
++++ b/src/gaia/flow-run.ts
+@@ -5,7 +5,7 @@
+ import { randomUUID } from "node:crypto";
+ import { compressOutput } from "../hooks/decide.ts";
+ import { laneOfDiff } from "../policy/lane.ts";
+-import { loadOwnershipFile, ownsPath } from "../policy/ownership.ts";
++import { loadOwnershipFile, unownedPaths } from "../policy/ownership.ts";
+ import { loadPolicyFile } from "../policy/policy.ts";
+ import { checkThread, isTestFile } from "../policy/spec.ts";
+ import { addedLinesByFile, parseNameStatus, withAddedLines } from "./diff.ts";
+@@ -515,7 +515,7 @@ export async function runFlow(
+       // Ownership is a second gate on top of the stage's own rule: both must pass. It is
+       // read from the control copy on every check, and an unreadable map denies every write.
+       const ownership = loadOwnershipFile(`${paths.control}/policy/ownership.json`);
+-      const unowned = visit.files.filter((f) => !ownsPath(ownership, def.function, f));
++      const unowned = unownedPaths(ownership, def.function, visit.files);
+       if (unowned.length > 0) {
+         errors.push(
+           ownership.ok
+diff --git a/src/policy/ownership.ts b/src/policy/ownership.ts
+index 8033a54..45b6ad1 100644
+--- a/src/policy/ownership.ts
++++ b/src/policy/ownership.ts
+@@ -62,3 +62,9 @@ export function ownsPath(load: OwnershipLoad, fn: string, path: string): boolean
+     return false;
+   }
+ }
++
++// The paths of `paths` that `fn` may not write, in the order given.
++export function unownedPaths(load: OwnershipLoad, fn: string, paths: readonly string[]): string[] {
++  if (!load.ok) return [];
++  return paths.filter((path) => !ownsPath(load, fn, path));
++}

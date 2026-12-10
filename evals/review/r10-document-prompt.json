@@ -1,0 +1,5 @@
+{
+  "id": "r10-document-prompt",
+  "pin": "beeb32f189b278a7ebc7527b4b74be5ffae2eff9",
+  "expect": { "kind": "clean" }
+}

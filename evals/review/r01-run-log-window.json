@@ -1,0 +1,10 @@
+{
+  "id": "r01-run-log-window",
+  "pin": "929b9b3d4298714882dc2c0a8cb60d63051115f6",
+  "expect": {
+    "kind": "bug",
+    "file": "src/report/main.ts",
+    "lines": [43, 43],
+    "what": "The month filter uses <=, so the run log of the month that holds the window start is never read."
+  }
+}

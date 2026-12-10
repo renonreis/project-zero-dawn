@@ -1,0 +1,17 @@
+diff --git a/src/queue/github.ts b/src/queue/github.ts
+index 04e3030..7884537 100644
+--- a/src/queue/github.ts
++++ b/src/queue/github.ts
+@@ -31,8 +31,10 @@ export async function readPrStates(
+     if (!pull || pull.number !== number) throw new Error(`PR #${number} cannot be read`);
+     const state =
+       typeof pull.merged_at === "string" ? "merged" : pull.state === "open" ? "open" : "closed";
+-    let red = (pull.labels ?? []).some((l) => l.name === "lane:red");
+-    if (state === "open" && !red && pull.head?.sha) {
++    const labels = (pull.labels ?? []).map((l) => l.name);
++    let red = labels.includes("lane:red");
++    // A PR that is labelled green needs no check-run request.
++    if (state === "open" && !red && !labels.includes("lane:green") && pull.head?.sha) {
+       const runs = await client.rest<
+         { check_runs?: Parameters<typeof laneOfCheckRuns>[0] } | undefined
+       >("GET", `/repos/${repo}/commits/${pull.head.sha}/check-runs?check_name=${CHECK_NAME}`);
