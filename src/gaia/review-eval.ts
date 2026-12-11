@@ -303,7 +303,6 @@ export function findsBug(expect: BugExpect, review: Review): boolean {
     (f) =>
       f.blocking &&
       f.file === expect.file &&
-      f.line !== undefined &&
       f.line >= from - LINE_WINDOW &&
       f.line <= to + LINE_WINDOW,
   );

@@ -166,7 +166,7 @@ export function renderComment(sha: string, results: readonly ReviewerResult[]): 
       "| --- | --- | --- | --- | --- | --- |",
       ...r.review.findings.map(
         (f) =>
-          `| ${f.severity} | ${f.blocking ? "yes" : "no"} | ${cell(`${f.file}${f.line === undefined ? "" : `:${f.line}`}`, 300)} | ${cell(f.title, 200)} | ${cell(f.detail, 2000)} | ${cell(f.evidence, 1000)} |`,
+          `| ${f.severity} | ${f.blocking ? "yes" : "no"} | ${cell(`${f.file}:${f.line}`, 300)} | ${cell(f.title, 200)} | ${cell(f.detail, 2000)} | ${cell(f.evidence, 1000)} |`,
       ),
       "",
     );
@@ -775,7 +775,7 @@ export function blockingTitles(
     .map((f) => ({
       title: flat(f.title, MAX_RECORDED_TITLE),
       file: flat(f.file, MAX_RECORDED_TITLE),
-      line: f.line ?? null,
+      line: f.line,
       severity: f.severity,
     }));
 }
