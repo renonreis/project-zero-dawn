@@ -133,8 +133,8 @@ test("answers section: the engineer's text is copied byte for byte", () => {
 const q = (over: Record<string, unknown> = {}) => ({ question: "Q?", why: "W", ...over });
 const msg = (extra: Record<string, unknown>) => JSON.stringify({ summary: "s", ...extra });
 
-test("questions: the flag is off in this build", () => {
-  assert.equal(DIRECTION_REQUIRED, false);
+test("questions: the flag is on in this build", () => {
+  assert.equal(DIRECTION_REQUIRED, true);
 });
 
 test("questions: an empty list advances, and a missing one is empty while the flag is off", () => {
