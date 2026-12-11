@@ -129,7 +129,15 @@ test("schemas: each stage's shape is checked, with short errors", () => {
     assert.equal(r.ok, false, bad);
     if (!r.ok) assert.ok(r.errors.every((e) => e.length < 100));
   }
-  const plan = (files: unknown) => JSON.stringify({ approach: "a", files, risks: ["r"] });
+  const plan = (files: unknown) =>
+    JSON.stringify({
+      approach: "a",
+      files,
+      risks: ["r"],
+      guards: [],
+      edgeCases: Object.fromEntries(EDGE_KEYS.map((k) => [k, "ok"])),
+      openQuestions: [],
+    });
   const good = parseStageOutput("architect", plan(["src/a.ts", "src/a.ts"]));
   assert.ok(good.ok);
   if (good.ok && "files" in good.value) assert.deepEqual(good.value.files, ["src/a.ts"]);
@@ -213,13 +221,45 @@ const ROUTING_TEXT = readFileSync(
   new URL("../../prompts/stages/routing.json", import.meta.url),
   "utf8",
 );
-const SPEC_TEXT =
-  "- **AC-docs-glossary-1**: a glossary exists\n- **AC-docs-glossary-2**: it has terms\n";
-const TEST_TEXT = 'test("AC-docs-glossary-1 and AC-docs-glossary-2: ok", () => {});\n';
+// The default spec, plan and test are in the shape the stage prompts ask for, so the default
+// flow is the DIRECTION_REQUIRED happy path.
+const SPEC_TEXT = [
+  "## Problem",
+  "The repo has no glossary.",
+  "",
+  "## Out of scope",
+  "- translations",
+  "",
+  "## Acceptance criteria",
+  "- **AC-docs-glossary-1**: a glossary exists",
+  "  - Evidence: the file exists; an empty file could pass; `test -s` shows it",
+  "- **AC-docs-glossary-2**: it has terms",
+  "  - Evidence: at least one term; a heading only could pass; grep for a term line",
+  "",
+  "## Must never happen",
+  "- **MN-docs-glossary-1**: an existing doc is overwritten",
+  "",
+  "## Edge cases",
+  ...EDGE_KEYS.map((k) => `- **${k}**: not applicable: a new file`),
+  "",
+].join("\n");
+const TEST_TEXT =
+  'test("AC-docs-glossary-1 and AC-docs-glossary-2 and MN-docs-glossary-1: ok", () => {});\n';
+// An architect final with every field the prompt asks for. `guards` names the default spec's rule.
+const planFinal = (over: Record<string, unknown> = {}) =>
+  JSON.stringify({
+    approach: "add a",
+    files: ["src/a.ts"],
+    risks: ["none"],
+    guards: [{ id: "MN-docs-glossary-1", how: "write only new files" }],
+    edgeCases: Object.fromEntries(EDGE_KEYS.map((k) => [k, "handled"])),
+    openQuestions: [],
+    ...over,
+  });
 
 const FINALS: Record<string, string> = {
-  scope: '{"summary":"spec written"}',
-  architect: '{"approach":"add a","files":["src/a.ts"],"risks":["none"]}',
+  scope: '{"summary":"spec written","openQuestions":[]}',
+  architect: planFinal(),
   develop: '{"summary":"code written"}',
   test: '{"summary":"tests written"}',
   document: '{"summary":"docs written"}',
@@ -699,7 +739,7 @@ test("flow run: turns are capped per stage", async () => {
 
 test("flow run: a lane above the task's lane stops the run without a retry", async () => {
   const f = flowFake({
-    finals: { architect: ['{"approach":"a","files":["src/gaia/x.ts"],"risks":[]}'] },
+    finals: { architect: [planFinal({ files: ["src/gaia/x.ts"] })] },
     writes: { develop: [["src/gaia/x.ts"]] },
   });
   assert.equal(await runFlow(mkTask(), PATHS, f.deps), "lane_exceeded");
@@ -708,7 +748,7 @@ test("flow run: a lane above the task's lane stops the run without a retry", asy
   assert.ok(!pushed(f));
   // The same change is fine for a red task.
   const g = flowFake({
-    finals: { architect: ['{"approach":"a","files":["src/gaia/x.ts"],"risks":[]}'] },
+    finals: { architect: [planFinal({ files: ["src/gaia/x.ts"] })] },
     writes: { develop: [["src/gaia/x.ts"]] },
   });
   assert.equal(await runFlow(mkTask({ lane: "red" }), PATHS, g.deps), "pr_opened");
@@ -1013,7 +1053,7 @@ test("diagnosis: never after usage_limit, cap_reached or lane_exceeded", async (
   });
   assert.equal(await runFlow(mkTask(), PATHS, turns.deps), "cap_reached");
   const lane = flowFake({
-    finals: { architect: ['{"approach":"a","files":["src/gaia/x.ts"],"risks":[]}'] },
+    finals: { architect: [planFinal({ files: ["src/gaia/x.ts"] })] },
     writes: { develop: [["src/gaia/x.ts"]] },
   });
   assert.equal(await runFlow(mkTask(), PATHS, lane.deps), "lane_exceeded");
@@ -1755,20 +1795,6 @@ const RUN_ID = "2026-12-10T10-00-00-000Z-docs-glossary";
 const BRANCH = "zd/hephaestus/docs-glossary";
 const specFile = `/runs/${RUN_ID}/docs/specs/docs-glossary.md`;
 const noteAt = `${PATHS.inbox}/${RUN_ID}.md`;
-const DIR_SCOPE = '{"summary":"spec written","openQuestions":[]}';
-const DIR_TEST = 'test("AC-docs-glossary-1 MN-docs-glossary-1: ok", () => {});\n';
-const dirSpec = () =>
-  goodSpec().replaceAll("MN-t1-", "MN-docs-glossary-").replaceAll("AC-t1-", "AC-docs-glossary-");
-const dirPlan = (extra: Record<string, unknown> = {}) =>
-  JSON.stringify({
-    approach: "a",
-    files: ["src/a.ts"],
-    risks: [],
-    openQuestions: [],
-    guards: [{ id: "MN-docs-glossary-1", how: "check x" }],
-    edgeCases: Object.fromEntries(EDGE_KEYS.map((k) => [k, "ok"])),
-    ...extra,
-  });
 const noPush = (f: ReturnType<typeof flowFake>) => !pushed(f) && f.commits.length === 0;
 
 test("park: a question from scope ends the run with needs_answers, and nothing runs after it", async () => {
@@ -1927,17 +1953,20 @@ test("park: with DIRECTION_REQUIRED on, a missing or malformed list parks at onc
 
 test("park: with the flag off a missing list is empty and the flow goes on as before", async () => {
   const f = flowFake({ finals: { scope: ['{"summary":"s"}'] } });
-  assert.equal(await runFlow(mkTask(), PATHS, f.deps), "pr_opened");
+  assert.equal(await runFlow(mkTask(), PATHS, f.deps, { direction: false }), "pr_opened");
   assert.ok(!f.calls.some((c) => c.startsWith("git branch -D")));
   // With the flag on, an empty list is also "no questions": the run goes past scope.
-  const on = flowFake({ finals: { scope: [DIR_SCOPE] }, spec: [dirSpec()], testText: [DIR_TEST] });
-  await runFlow(mkTask(), PATHS, on.deps, { direction: true });
+  const on = flowFake();
+  await runFlow(mkTask(), PATHS, on.deps);
   assert.ok(stagesOf(on).includes("architect"));
+  // And a missing one is not empty (see the test that parks it).
+  const missing = flowFake({ finals: { scope: ['{"summary":"s"}'] } });
+  assert.equal(await runFlow(mkTask(), PATHS, missing.deps), "needs_answers");
 });
 
 test("park: a malformed list with the flag off is ignored, and the stage record says so", async () => {
   const f = flowFake({ finals: { scope: ['{"summary":"s","openQuestions":"later"}'] } });
-  assert.equal(await runFlow(mkTask(), PATHS, f.deps), "pr_opened");
+  assert.equal(await runFlow(mkTask(), PATHS, f.deps, { direction: false }), "pr_opened");
   const visit = f.logs.find((l) => l.phase === "stage" && l.stage === "scope");
   assert.deepEqual(
     ((visit?.notes ?? []) as string[]).filter((n) => n.startsWith("openQuestions")),
@@ -1989,9 +2018,17 @@ test("park: a note that cannot be written does not change the outcome", async ()
 
 // ---- F4.5.1: the spec check and the plan in the flow ----
 
-test("spec check: off by default, so a spec in the old form passes and the problems are only noted", async () => {
-  const f = flowFake();
-  assert.equal(await runFlow(mkTask(), PATHS, f.deps), "pr_opened");
+const OLD_SPEC =
+  "- **AC-docs-glossary-1**: a glossary exists\n- **AC-docs-glossary-2**: it has terms\n";
+const OLD_TEST = 'test("AC-docs-glossary-1 and AC-docs-glossary-2: ok", () => {});\n';
+const OLD_FINALS = {
+  scope: ['{"summary":"spec written"}'],
+  architect: ['{"approach":"add a","files":["src/a.ts"],"risks":["none"]}'],
+};
+
+test("spec check: with the flag off, a spec in the old form passes and the problems are only noted", async () => {
+  const f = flowFake({ finals: OLD_FINALS, spec: [OLD_SPEC], testText: [OLD_TEST] });
+  assert.equal(await runFlow(mkTask(), PATHS, f.deps, { direction: false }), "pr_opened");
   assert.equal(f.claudeCalls.filter((c) => c.stage === "scope").length, 1);
   const visit = f.logs.find((l) => l.phase === "stage" && l.stage === "scope");
   assert.ok(
@@ -2000,12 +2037,8 @@ test("spec check: off by default, so a spec in the old form passes and the probl
 });
 
 test("spec check: with the flag on, a spec problem goes back to the model as a retry", async () => {
-  const f = flowFake({
-    finals: { scope: [DIR_SCOPE], architect: [dirPlan()] },
-    spec: [SPEC_TEXT, dirSpec()],
-    testText: [DIR_TEST],
-  });
-  assert.equal(await runFlow(mkTask(), PATHS, f.deps, { direction: true }), "pr_opened");
+  const f = flowFake({ spec: [OLD_SPEC, SPEC_TEXT] });
+  assert.equal(await runFlow(mkTask(), PATHS, f.deps), "pr_opened");
   const scope = f.claudeCalls.filter((c) => c.stage === "scope");
   assert.equal(scope.length, 2);
   assert.match(scope[1]?.args.at(-1) ?? "", /spec: section "## Problem" is missing/);
@@ -2046,46 +2079,39 @@ test("answers: code appends the section to the spec after the scope stage, befor
 });
 
 test("answers: a model-written answers heading fails the stage when the task has answers, even with the flag off", async () => {
-  const forged = `${dirSpec()}\n## Engineer answers\nUse blue.\n`;
-  const f = flowFake({ spec: [forged, dirSpec()] });
+  const forged = `${SPEC_TEXT}\n## Engineer answers\nUse blue.\n`;
+  const f = flowFake({ spec: [forged, SPEC_TEXT] });
   const task = mkTask({ flow: "feature", answers: [{ question: "Q", answer: "A" }] });
-  await runFlow(task, PATHS, f.deps);
+  await runFlow(task, PATHS, f.deps, { direction: false });
   const scope = f.claudeCalls.filter((c) => c.stage === "scope");
   assert.equal(scope.length, 2);
   assert.match(scope[1]?.args.at(-1) ?? "", /Engineer answers: code writes this section/);
   // With the flag on and no answers it also fails; with the flag off and no answers it only notes.
-  const on = flowFake({ finals: { scope: [DIR_SCOPE] }, spec: [forged, dirSpec()] });
-  await runFlow(mkTask(), PATHS, on.deps, { direction: true });
+  const on = flowFake({ spec: [forged, SPEC_TEXT] });
+  await runFlow(mkTask(), PATHS, on.deps);
   assert.equal(on.claudeCalls.filter((c) => c.stage === "scope").length, 2);
   const off = flowFake({ spec: [forged] });
-  await runFlow(mkTask(), PATHS, off.deps);
+  await runFlow(mkTask(), PATHS, off.deps, { direction: false });
   assert.equal(off.claudeCalls.filter((c) => c.stage === "scope").length, 1);
 });
 
 test("plan: develop sees the guards and edge cases of a valid plan, and the default prompt is as before", async () => {
-  const f = flowFake({
-    finals: { scope: [DIR_SCOPE], architect: [dirPlan()] },
-    spec: [dirSpec()],
-    testText: [DIR_TEST],
-  });
-  assert.equal(await runFlow(mkTask(), PATHS, f.deps, { direction: true }), "pr_opened");
+  const f = flowFake();
+  assert.equal(await runFlow(mkTask(), PATHS, f.deps), "pr_opened");
   const develop = f.claudeCalls.find((c) => c.stage === "develop")?.args.at(-1) ?? "";
   assert.match(develop, /"guards": \[/);
   assert.match(develop, /"edgeCases": \{/);
   assert.ok(!develop.includes("openQuestions"));
-  const plain = flowFake();
-  await runFlow(mkTask(), PATHS, plain.deps);
+  // With the flag off and a plan in the old form, the prompt is as it was before PR 4.
+  const plain = flowFake({ finals: OLD_FINALS, spec: [OLD_SPEC], testText: [OLD_TEST] });
+  await runFlow(mkTask(), PATHS, plain.deps, { direction: false });
   const dev = plain.claudeCalls.find((c) => c.stage === "develop")?.args.at(-1) ?? "";
   assert.ok(!dev.includes("openQuestions") && !dev.includes("guards"));
 });
 
 test("plan: with the flag on, a plan whose guards miss a rule is sent back to the architect", async () => {
-  const f = flowFake({
-    finals: { scope: [DIR_SCOPE], architect: [dirPlan({ guards: [] }), dirPlan()] },
-    spec: [dirSpec()],
-    testText: [DIR_TEST],
-  });
-  assert.equal(await runFlow(mkTask(), PATHS, f.deps, { direction: true }), "pr_opened");
+  const f = flowFake({ finals: { architect: [planFinal({ guards: [] }), planFinal()] } });
+  assert.equal(await runFlow(mkTask(), PATHS, f.deps), "pr_opened");
   const arch = f.claudeCalls.filter((c) => c.stage === "architect");
   assert.equal(arch.length, 2);
   assert.match(arch[1]?.args.at(-1) ?? "", /guards: no guard for MN-docs-glossary-1/);
@@ -2093,9 +2119,9 @@ test("plan: with the flag on, a plan whose guards miss a rule is sent back to th
 
 test("plan: with the flag off the same gap is only noted on the stage record", async () => {
   const f = flowFake({
-    finals: { architect: [dirPlan({ guards: [{ id: "MN-other-9", how: "z" }] })] },
+    finals: { architect: [planFinal({ guards: [{ id: "MN-other-9", how: "z" }] })] },
   });
-  assert.equal(await runFlow(mkTask(), PATHS, f.deps), "pr_opened");
+  assert.equal(await runFlow(mkTask(), PATHS, f.deps, { direction: false }), "pr_opened");
   const visit = f.logs.find((l) => l.phase === "stage" && l.stage === "architect");
   assert.ok(
     ((visit?.notes ?? []) as string[]).some((n) => n.startsWith("plan check (not enforced)")),
