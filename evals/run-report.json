@@ -1,0 +1,37 @@
+{
+  "id": "eval-run-report",
+  "function": "hephaestus",
+  "flow": "feature",
+  "lane": "green",
+  "spec": "docs/specs/eval-run-report.md",
+  "model": "claude-sonnet-5-5",
+  "goal": "Add src/evals-sandbox/runs.ts: a module that reads GAIA run records (JSON lines like ~/.zero-dawn/runs/YYYY-MM.jsonl) and summarizes the records whose phase is \"final\": number of runs per outcome, total output tokens, and runs per function. Export a pure function summarize(lines: string[]) that skips malformed lines (blank, not JSON, or not a JSON object) and returns { byOutcome, byFunction, outputTokens }. byOutcome and byFunction map a name to a count; a final record counts under its outcome, and under its function, only when that field is a string. outputTokens is the sum of tokens.output over the final records; a record without that number adds 0. Add a small CLI when the file is run with node: `node src/evals-sandbox/runs.ts <file>` prints the summary as one line of JSON on stdout and exits 0. With no argument, or with a file it cannot read, it prints a message on stderr, nothing on stdout, and exits 2.",
+  "effort": "Low. Plain TypeScript runnable with `node file.ts` (erasable syntax only, .ts imports), no dependencies.",
+  "doneWhen": [
+    {
+      "label": "check and tests pass",
+      "run": "pnpm check && pnpm test"
+    },
+    {
+      "label": "src/evals-sandbox/runs.ts exists",
+      "run": "test -f src/evals-sandbox/runs.ts"
+    },
+    {
+      "label": "summarize counts the final records and skips the rest",
+      "run": "node --input-type=module -e 'import assert from \"node:assert/strict\"; import { summarize } from \"./src/evals-sandbox/runs.ts\"; const rec = (r) => JSON.stringify(r); const lines = [rec({ phase: \"final\", outcome: \"passed\", function: \"hephaestus\", tokens: { output: 10 } }), \"\", \"not json\", \"[1, 2]\", \"null\", rec({ phase: \"stage\", outcome: \"passed\", function: \"artemis\", tokens: { output: 99 } }), rec({ phase: \"final\", outcome: \"pr_opened\", function: \"apollo\", tokens: { output: 5 } }), rec({ phase: \"final\", outcome: \"passed\", function: \"hephaestus\" }), rec({ phase: \"final\", outcome: 7, function: null, tokens: { output: \"3\" } })]; const got = JSON.parse(JSON.stringify(summarize(lines))); assert.deepEqual(got.byOutcome, { passed: 2, pr_opened: 1 }, \"byOutcome\"); assert.deepEqual(got.byFunction, { hephaestus: 2, apollo: 1 }, \"byFunction\"); assert.equal(got.outputTokens, 15, \"outputTokens\"); const none = JSON.parse(JSON.stringify(summarize([]))); assert.deepEqual([none.byOutcome, none.byFunction, none.outputTokens], [{}, {}, 0], \"empty input\");'"
+    },
+    {
+      "label": "the CLI prints one line of JSON, and exits 2 with no file or an unreadable one",
+      "run": "node --input-type=module -e 'import assert from \"node:assert/strict\"; import { spawnSync } from \"node:child_process\"; import { mkdtempSync, writeFileSync } from \"node:fs\"; import { tmpdir } from \"node:os\"; import { join } from \"node:path\"; const dir = mkdtempSync(join(tmpdir(), \"zd-eval-\")); const file = join(dir, \"runs.jsonl\"); writeFileSync(file, [\"{\\\"phase\\\":\\\"final\\\",\\\"outcome\\\":\\\"passed\\\",\\\"function\\\":\\\"hephaestus\\\",\\\"tokens\\\":{\\\"output\\\":7}}\", \"oops\", \"{\\\"phase\\\":\\\"started\\\"}\", \"\"].join(\"\\n\")); const cli = (...args) => spawnSync(process.execPath, [\"src/evals-sandbox/runs.ts\", ...args], { encoding: \"utf8\" }); const ok = cli(file); assert.equal(ok.status, 0, `exit code with a file: ${ok.stderr}`); assert.equal(ok.stdout.trim().split(\"\\n\").length, 1, \"one line of JSON on stdout\"); const got = JSON.parse(ok.stdout); assert.deepEqual([got.byOutcome, got.byFunction, got.outputTokens], [{ passed: 1 }, { hephaestus: 1 }, 7], \"summary on stdout\"); for (const args of [[], [join(dir, \"missing.jsonl\")]]) { const bad = cli(...args); assert.equal(bad.status, 2, `exit code with ${args.length} argument(s)`); assert.equal(bad.stdout, \"\", \"nothing on stdout\"); assert.notEqual(bad.stderr.trim(), \"\", \"a message on stderr\"); }'"
+    }
+  ],
+  "context": [],
+  "caps": {
+    "turns": 40,
+    "wallMinutes": 30,
+    "outputTokens": 150000,
+    "retries": 2,
+    "flowRetries": 4
+  },
+  "pin": "54bee950a4ed69170bf0ae36408abb1be149b8ef"
+}
