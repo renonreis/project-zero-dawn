@@ -98,16 +98,59 @@ export function refreshControl(paths: Paths, deps: Deps): string {
   return must(exec("git", ["rev-parse", "HEAD"], { cwd: paths.control }), "rev-parse").trim();
 }
 
+// A task branch left by an earlier run (an outcome that keeps its worktree) would make
+// `worktree add -b` fail. If that branch was never pushed, it is renamed to
+// `<branch>-<old run's time>` so the old worktree stays as it was, for inspection. A branch
+// that exists on origin (a PR may use it) is never touched: the run stops. Returns the new
+// name, or undefined when there was no such branch. Throws when it cannot be sure.
+export function moveStaleBranch(paths: Paths, deps: Deps, branch: string): string | undefined {
+  const { exec } = deps;
+  const local = exec("git", ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], {
+    cwd: paths.repo,
+  });
+  if (local.status !== 0) return undefined;
+  const remote = must(
+    exec("git", ["ls-remote", "--heads", "origin", `refs/heads/${branch}`], { cwd: paths.repo }),
+    "ls-remote",
+  );
+  if (remote.trim() !== "") {
+    throw new Error(
+      `branch ${branch} exists on origin; close or rename it before running this task again`,
+    );
+  }
+  // The old run's worktree, if one still holds the branch: its folder is the run id.
+  const list = must(
+    exec("git", ["worktree", "list", "--porcelain"], { cwd: paths.repo }),
+    "worktree list",
+  );
+  let holder: string | undefined;
+  let path: string | undefined;
+  for (const line of list.split("\n")) {
+    if (line.startsWith("worktree ")) path = line.slice("worktree ".length);
+    else if (line === `branch refs/heads/${branch}`) holder = path;
+  }
+  const base = holder?.split("/").at(-1);
+  const stamp = /^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z)/.exec(base ?? "")?.[1];
+  const suffix =
+    stamp ??
+    must(exec("git", ["rev-parse", "--short", branch], { cwd: paths.repo }), "rev-parse").trim();
+  const moved = `${branch}-${suffix}`;
+  must(exec("git", ["branch", "-m", branch, moved], { cwd: paths.repo }), "branch rename");
+  return moved;
+}
+
 // A fresh worktree on the task branch, with dependencies installed. With `detachAt`
 // (a dry run), the worktree is detached at that commit and no branch is created.
+// Returns the new name of a stale branch it moved aside (see `moveStaleBranch`).
 export function createWorktree(
   paths: Paths,
   deps: Deps,
   branch: string,
   worktree: string,
   detachAt?: string,
-): void {
+): string | undefined {
   const { exec } = deps;
+  const moved = detachAt === undefined ? moveStaleBranch(paths, deps, branch) : undefined;
   must(
     exec(
       "git",
@@ -122,6 +165,7 @@ export function createWorktree(
     exec("pnpm", ["install", "--frozen-lockfile", "--silent"], { cwd: worktree }),
     "pnpm install",
   );
+  return moved;
 }
 
 // What the hooks denied during the run, read from the denials log.
@@ -213,7 +257,8 @@ export async function runTask(task: Task, paths: Paths, deps: Deps): Promise<Out
     deps.appendLog({ ...base, phase: "started", startedAt: started.toISOString(), controlSha });
 
     // 2. A fresh worktree on the task branch, with dependencies installed.
-    createWorktree(paths, deps, branch, worktree);
+    const moved = createWorktree(paths, deps, branch, worktree);
+    if (moved) log(`an earlier run's branch ${branch} was renamed to ${moved}`);
 
     // 3. The prompt: goal, effort, done when, and only the declared context.
     const contextFiles = task.context.map((path) => ({
