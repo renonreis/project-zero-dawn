@@ -57,7 +57,7 @@ test("parseReview: a valid review, an empty list and the computed blocking", () 
     msg([
       finding(),
       finding({ severity: "high", blocking: false }),
-      finding({ blocking: true, line: undefined }),
+      finding({ blocking: true, line: 12 }),
       finding({ severity: "low", blocking: undefined }),
     ]),
     paths,
@@ -68,7 +68,7 @@ test("parseReview: a valid review, an empty list and the computed blocking", () 
     r.value.findings.map((f) => f.blocking),
     [false, true, true, false],
   );
-  assert.equal("line" in (r.value.findings[2] ?? {}), false);
+  assert.equal(r.value.findings[2]?.line, 12);
   // Prose around the object is fine; the last object counts.
   assert.ok(parseReview(`here you go:\n\`\`\`json\n${msg([])}\n\`\`\``, paths).ok);
 });
@@ -78,6 +78,10 @@ test("parseReview: every bad shape is refused", () => {
   bad("no json");
   bad(msg([], ""));
   bad(msg([], 5));
+  // F4.5.4: a finding without a line is not made, so the whole review is invalid.
+  bad(msg([finding({ line: undefined })]));
+  bad(msg([finding({ line: null })]));
+  bad(msg([finding({ line: 0 })]));
   bad(msg([], "x".repeat(4001)));
   bad(JSON.stringify({ summary: "s" }));
   bad(JSON.stringify({ summary: "s", findings: "no" }));

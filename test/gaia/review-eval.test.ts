@@ -1541,14 +1541,14 @@ test("blocking titles: only blocking findings, capped, no control characters", (
       finding({
         title: `a\u0007b\nc${"x".repeat(400)}`,
         file: "src/\u001b[31ma.ts",
-        line: undefined,
+        line: 7,
       }),
     ),
   );
   assert.equal(one?.title.length, 150);
   assert.match(one?.title ?? "", /^a b c/);
   assert.equal(one?.file, "src/ [31ma.ts");
-  assert.equal(one?.line, null);
+  assert.equal(one?.line, 7);
   assert.deepEqual(blockingTitles(review(finding({ blocking: false }))), []);
   assert.deepEqual(blockingTitles(undefined), []);
 });
