@@ -4,7 +4,26 @@ How to check that a change to prompts or routing did not make GAIA worse. Spec: 
 
 ## What an eval is
 
-An eval is a small pinned task in `evals/` (`clamp`, `parse-duration` and `slugify`). Each eval runs the GAIA flow in **dry-run mode**: nothing is pushed and no PR is opened. Its run records carry `kind: "eval"`, so the metrics report never counts them.
+An eval is a pinned task in `evals/`. Each eval runs the GAIA flow in **dry-run mode**: nothing is pushed and no PR is opened. Its run records carry `kind: "eval"`, so the metrics report never counts them.
+
+There are seven. Three are small pure functions (`clamp`, `parse-duration` and `slugify`). Four come from tasks the factory ran, and each one leans on a different part of the flow:
+
+| Eval | Comes from | What it leans on |
+| --- | --- | --- |
+| `report-duration` | the `report-duration` task, with its four answers | The engineer's answers must reach the spec, the code and the tests. |
+| `run-report` | the `run-report` task | A module plus a CLI: malformed lines, an unreadable file and the exit codes. |
+| `lane-of` | the `test-glob-edges` task | Two planned files built on the policy code that is already there, which fails closed. |
+| `diff-stat` | the `test-diff-edges` task | A parser where a content line can look like a file header. |
+
+## How an eval is written
+
+- **Green, and in the sandbox folder.** Every eval is a green `feature` flow task that writes its code under `src/evals-sandbox/`. A flow task needs at least one planned file under `src/`, so a task that only wrote docs or tests becomes a small feature on the same code.
+- **The pin is older than the eval.** `pin` is a commit on `main` from before the eval file existed. For an eval replayed from a real task, it is also from before that task merged. So the worktree never holds the eval's own checks, or the answer.
+- **`doneWhen` is the hidden check.** The stages see the goal, never `doneWhen`. The goal states each behaviour, and `doneWhen` asserts it with a short `node -e` script that runs in the sandbox after the document stage. A flow that loses a detail between stages fails there, and the failure goes back to the develop stage as a retry.
+- **Leave no decision open.** A stage that finds an open decision stops the run with `needs_answers`, and a dry run counts that as a fail. State the decision in the goal, or give it in `answers`. Say what is out of scope too, such as input that is cut or malformed.
+- **Ask for no docs in the goal.** Every stage reads the whole goal, and the test stage runs before the document stage. A goal that asks for a README line or a guide gets a criterion that no stage can meet in time: the develop and test stages try to write the doc and are refused, or a test looks for a doc that is not there yet.
+
+One round of the flow suite is seven flow runs.
 
 ## The baseline
 

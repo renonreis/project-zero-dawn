@@ -157,7 +157,7 @@ The default caps live in `~/.zero-dawn/config.json`, which the engineer owns and
 
 ## F3.3 Eval suite
 
-**`evals/` (red).** It holds three small pinned tasks and `baseline.json`. The baseline records, for each eval, pass or fail, retries and output tokens. Only the engineer runs `--update-baseline`, through a red PR.
+**`evals/` (red).** It holds the pinned tasks (three at first, seven since four came from real tasks; see the [eval guide](../guides/eval.md)) and `baseline.json`. The baseline records, for each eval, pass or fail, retries and output tokens. Only the engineer runs `--update-baseline`, through a red PR.
 
 **`pnpm eval run --pr <n>`.** It works like this:
 - The eval runner, `evals/` and the baseline come from the **main control copy**.
