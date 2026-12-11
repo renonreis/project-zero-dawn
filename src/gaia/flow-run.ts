@@ -36,8 +36,10 @@ import {
 } from "./run.ts";
 import { scrubbedEnv, seatbeltProfile } from "./sandbox.ts";
 import {
+  type Choice,
   DIRECTION_REQUIRED,
   type Finding,
+  mergeChoices,
   type Plan,
   parseFinding,
   parseQuestions,
@@ -126,6 +128,32 @@ export function oneLine(text: string, max = 300): string {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
+// A choice text is model text: one short line, no backticks (so it cannot leave the inline
+// code), no mention. Printed as inline code, a link, an HTML comment or `Escape-of:` in it
+// is plain text, and it never starts a line of the body.
+const choiceCode = (c: Choice): string => `\`${oneLine(c.text)}\``;
+
+// The TL;DR lines for the choices (F4.5.3): both counts always show, then the behaviour
+// choices one by one, or `nenhuma`.
+export function choicesTldr(choices: readonly Choice[]): string[] {
+  const behaviour = choices.filter((c) => c.kind === "behaviour");
+  const implementation = choices.length - behaviour.length;
+  return [
+    `> - **Escolhas de comportamento (não pedidas):** ${behaviour.length} (implementação: ${implementation})`,
+    ...(behaviour.length === 0
+      ? [">   - nenhuma"]
+      : behaviour.map((c) => `>   - ${choiceCode(c)}`)),
+  ];
+}
+
+// The implementation choices, as a section of the body. Empty when there are none.
+export function implementationSection(choices: readonly Choice[]): string[] {
+  const list = choices.filter((c) => c.kind === "implementation");
+  return list.length === 0
+    ? []
+    : ["## Implementation choices", ...list.map((c) => `- ${choiceCode(c)}`), ""];
+}
+
 const sumUsage = (a: Usage, b: Usage): Usage => ({
   input: a.input + b.input,
   output: a.output + b.output,
@@ -204,6 +232,7 @@ export async function runFlow(
   const stageRecords: string[] = []; // the run's stage records, as JSON lines
   let diagnosis: Diagnosis | undefined;
   let reviewNote: string | undefined; // the run's review of its own yellow PR, if any
+  let choices: Choice[] = []; // what develop and test chose that nobody asked for (F4.5.3)
   let parked: Parked | undefined; // set when a stage asked the engineer (F4.5.2)
   let noteAt: string | undefined;
   let cleanupProblem: string | undefined;
@@ -664,6 +693,9 @@ export async function runFlow(
         await commit(def);
         s.summary = "approach" in parsed.value ? parsed.value.approach : parsed.value.summary;
         if ("files" in parsed.value) plan = parsed.value;
+        if ((def.name === "develop" || def.name === "test") && "choices" in parsed.value) {
+          choices = mergeChoices(choices, parsed.value.choices);
+        }
         if (def.name === "test") for (const f of visit.files) testFiles.add(f);
         return;
       }
@@ -734,6 +766,7 @@ export async function runFlow(
       `> - **O que é:** ${oneLine(task.goal, 500)}`,
       "> - **Estágios:**",
       ...lines.map((l) => `>   - ${l}`),
+      ...choicesTldr(choices),
       `> - **Lane:** ${task.lane}`,
       "",
       "## Goal",
@@ -745,6 +778,7 @@ export async function runFlow(
       "## Done when (checked by GAIA)",
       ...task.doneWhen.map((c) => `- [x] ${c.label}`),
       "",
+      ...implementationSection(choices),
       `Run \`${runId}\`, spec \`${specPath}\`, flow \`feature\`, retries ${flowUsed}.`,
     ].join("\n");
   };
@@ -1280,6 +1314,10 @@ export async function runFlow(
           retries: states.get(d.name)?.retries ?? 0,
           summary: states.get(d.name)?.summary,
         })),
+      choices: {
+        implementation: choices.filter((c) => c.kind === "implementation").length,
+        behaviour: choices.filter((c) => c.kind === "behaviour").length,
+      },
       hookDenials: readDenials(paths, deps, runId),
       outcome,
       detail,

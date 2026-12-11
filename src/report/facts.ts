@@ -22,6 +22,9 @@ export type FinalRecord = {
   retries: number | undefined;
   outputTokens: number;
   pr: string | undefined; // the PR url
+  // F4.5.3: the choices the run made that nobody asked for. Undefined for a run that has no
+  // such field (older runs, runs that failed before develop).
+  choices: { implementation: number; behaviour: number } | undefined;
 };
 
 // A final record of a real run, or undefined for anything else: other phases, eval
@@ -30,6 +33,11 @@ export function toFinal(raw: unknown): FinalRecord | undefined {
   if (!isRecord(raw) || raw.phase !== "final" || raw.kind === "eval") return undefined;
   const tokens = isRecord(raw.tokens) ? raw.tokens.output : undefined;
   const str = (v: unknown) => (typeof v === "string" && v !== "" ? v : undefined);
+  const c = isRecord(raw.choices) ? raw.choices : undefined;
+  const count = (v: unknown) =>
+    typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : undefined;
+  const implementation = count(c?.implementation);
+  const behaviour = count(c?.behaviour);
   return {
     task: str(raw.task),
     lane: str(raw.lane),
@@ -39,6 +47,10 @@ export function toFinal(raw: unknown): FinalRecord | undefined {
       typeof raw.retries === "number" && Number.isFinite(raw.retries) ? raw.retries : undefined,
     outputTokens: typeof tokens === "number" && Number.isFinite(tokens) ? tokens : 0,
     pr: str(raw.pr),
+    choices:
+      implementation !== undefined && behaviour !== undefined
+        ? { implementation, behaviour }
+        : undefined,
   };
 }
 
