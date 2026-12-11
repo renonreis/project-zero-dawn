@@ -157,3 +157,31 @@ test("summary: open suspects are listed with links and how to resolve them", () 
   );
   assert.doesNotMatch(renderSummary(input), /escape suspects/);
 });
+
+test("summary: a parked task says it waits for answers, and its inbox note is listed", () => {
+  const text = renderSummary({
+    repo: REPO,
+    night: {
+      ...night,
+      runs: [{ task: "p", outcome: "needs_answers", outputTokens: 30, startedAt: "x" }],
+      prWork: [],
+    },
+    mergedByActions: [],
+    openBotPrs: [],
+    states: [
+      {
+        task: "p",
+        state: "needs-engineer",
+        queueEntry: "e",
+        waitingOn: [],
+        blockedBy: [],
+        outcome: "needs_answers",
+      },
+    ],
+    rebases: [],
+    inbox: [{ name: "run-p.md", title: "p: needs your answers" }],
+  });
+  assert.match(text, /- p: needs_answers, 30 output tokens/);
+  assert.match(text, /- p: waiting for your answers: .*`answers`.*newer queueEntry/);
+  assert.match(text, /run-p\.md: p: needs your answers/);
+});

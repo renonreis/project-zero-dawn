@@ -59,7 +59,14 @@ test("state: pr_opened after the entry is done", () => {
 });
 
 test("state: any other outcome after the entry needs the engineer", () => {
-  for (const outcome of ["done_when_failed", "usage_limit", "cap_reached", "error", "no_changes"]) {
+  for (const outcome of [
+    "done_when_failed",
+    "usage_limit",
+    "cap_reached",
+    "error",
+    "no_changes",
+    "needs_answers",
+  ]) {
     const s = one([task("a")], [final("a", { outcome })], facts(), NOW);
     assert.equal(s?.state, "needs-engineer", outcome);
     assert.equal(s?.outcome, outcome);

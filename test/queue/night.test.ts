@@ -197,3 +197,36 @@ test("night config: maxIdleMinutes defaults to 15 and accepts 0", () => {
   const r = parseConfig(JSON.stringify({ night: { maxIdleMinutes: 0 } }));
   assert.ok(r.ok);
 });
+
+test("night: needs_answers neither resets nor adds to the failure count", async () => {
+  // fail, parked, fail: the parked run does not reset the count, so the second failure stops it.
+  const f = fakeTick(many(5), {
+    outcomes: {
+      t0: { outcome: "error" },
+      t1: { outcome: "needs_answers" },
+      t2: { outcome: "error" },
+      t3: { outcome: "pr_opened" },
+    },
+  });
+  const r = await night(f.deps, NIGHT_DEFAULTS);
+  assert.equal(r.stopReason, "consecutive_failures");
+  assert.deepEqual(f.started, ["t0", "t1", "t2"]);
+});
+
+test("night: a run of parked tasks does not stop the night, and does not hide a failure after them", async () => {
+  const parked = fakeTick(many(5), { outcomes: outcomes(5, "needs_answers") });
+  const a = await night(parked.deps, NIGHT_DEFAULTS);
+  assert.equal(a.stopReason, "no_ready_task");
+  assert.equal(parked.started.length, 5);
+  const mixed = fakeTick(many(4), {
+    outcomes: {
+      t0: { outcome: "error" },
+      t1: { outcome: "needs_answers" },
+      t2: { outcome: "needs_answers" },
+      t3: { outcome: "error" },
+    },
+  });
+  const b = await night(mixed.deps, NIGHT_DEFAULTS);
+  assert.equal(b.stopReason, "consecutive_failures", "parked runs between failures hide nothing");
+  assert.deepEqual(mixed.started, ["t0", "t1", "t2", "t3"]);
+});
