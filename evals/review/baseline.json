@@ -4,11 +4,11 @@
     "opus": {
       "found": 9,
       "bugs": 10,
-      "falseBlocks": 0,
+      "falseBlocks": 1,
       "clean": 7
     },
     "sonnet": {
-      "found": 6,
+      "found": 8,
       "bugs": 10,
       "falseBlocks": 0,
       "clean": 7
@@ -48,7 +48,7 @@
       "sonnet": "clean"
     },
     "r09-moved-head-retry": {
-      "opus": "clean",
+      "opus": "false-block",
       "sonnet": "clean"
     },
     "r10-document-prompt": {
@@ -61,11 +61,11 @@
     },
     "r12-status-after-run": {
       "opus": "found",
-      "sonnet": "missed"
+      "sonnet": "found"
     },
     "r13-pr-body-module": {
       "opus": "found",
-      "sonnet": "missed"
+      "sonnet": "found"
     },
     "r14-metrics-weekly": {
       "opus": "missed",
