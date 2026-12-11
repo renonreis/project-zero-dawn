@@ -191,6 +191,7 @@ test("evalSuites: only regressing suite records of main", () => {
   ]);
   const ignored = [
     suiteRec({ comparisons: [{ id: "a", verdict: "ok" }] }),
+    suiteRec({ comparisons: [{ id: "a", verdict: "no-result" }] }),
     suiteRec({ subject: "PR #5" }),
     suiteRec({ phase: "final" }),
     suiteRec({ sha: "--output=x" }),

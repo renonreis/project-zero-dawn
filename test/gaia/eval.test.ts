@@ -261,6 +261,24 @@ test("compare: an eval with no baseline entry is no-baseline, and fails the suit
   assert.equal(suiteState([]), "failure", "an empty suite never passes");
 });
 
+test("compare: a run that stopped on the usage limit is no-result, never a regression or a pass", () => {
+  const stopped = result({ passed: false, outcome: "usage_limit", outputTokens: 0 });
+  const c = compareEval(GOOD, stopped);
+  assert.equal(c.verdict, "no-result");
+  assert.match(c.reasons.join(), /usage limit/);
+  // It measured nothing, so the baseline entry does not matter: none, or one that failed.
+  assert.equal(compareEval(undefined, stopped).verdict, "no-result");
+  assert.equal(compareEval({ ...GOOD, passed: false }, stopped).verdict, "no-result");
+  // Fail closed: one no-result fails the suite, alone or next to an ok.
+  assert.equal(suiteState([c]), "failure");
+  assert.equal(suiteState([compareEval(GOOD, result()), c]), "failure");
+  // Only the usage limit is no-result. Any other stop is still measured against the baseline.
+  assert.equal(
+    compareEval(GOOD, result({ passed: false, outcome: "cap_reached" })).verdict,
+    "regression",
+  );
+});
+
 // ---- the runner ----
 
 test("candidate control: with --pr only the three path groups come from the PR head", async () => {
@@ -610,6 +628,29 @@ test("suite record: a run against main appends one structured record through the
   const bare = fake({ baseline: BASE });
   await runEval({ repo: REPO, updateBaseline: false }, PATHS, bare.deps);
   assert.equal(bare.logs.find((r) => r.phase === "suite")?.baselineSha, undefined);
+});
+
+test("status: a usage-limit stop posts failure and says no-result, not regression", async () => {
+  const f = fake({ baseline: BASE, outcomes: { "eval-b": { outcome: "usage_limit" } } });
+  const out = await runEval({ repo: REPO, pr: 5, updateBaseline: false }, PATHS, f.deps);
+  assert.equal(out.state, "failure");
+  assert.equal(postBody(f).state, "failure");
+  assert.match(postBody(f).description, /0 regression/);
+  assert.match(postBody(f).description, /1 no-result \(usage limit\)/);
+  assert.ok(postBody(f).description.length <= 140);
+  // The description of a run with no usage-limit stop is as it was.
+  const plain = fake({ baseline: BASE, outcomes: { "eval-b": { outcome: "stage_failed" } } });
+  await runEval({ repo: REPO, pr: 5, updateBaseline: false }, PATHS, plain.deps);
+  assert.doesNotMatch(postBody(plain).description, /no-result/);
+});
+
+test("suite record: a usage-limit stop on main is recorded as no-result", async () => {
+  const f = fake({ baseline: BASE, outcomes: { "eval-b": { outcome: "usage_limit" } } });
+  await runEval({ repo: REPO, updateBaseline: false }, PATHS, f.deps);
+  assert.deepEqual(f.logs.find((r) => r.phase === "suite")?.comparisons, [
+    { id: "eval-a", verdict: "ok" },
+    { id: "eval-b", verdict: "no-result" },
+  ]);
 });
 
 test("suite record: a run against a PR writes none", async () => {
