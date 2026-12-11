@@ -624,6 +624,7 @@ export async function runEval(
           { flow: deps.flow, env: deps.env ?? process.env, mkTmp: deps.mkTmp, rmTmp: deps.rmTmp },
           paths,
           candidate,
+          { reruns: !options.updateBaseline },
         );
         out.reviewComparisons = review.comparisons;
         if (out.head === undefined) {
@@ -633,6 +634,7 @@ export async function runEval(
             subject: "main",
             sha: mainSha,
             at: deps.flow.now().toISOString(),
+            reruns: review.reruns,
             comparisons: review.comparisons.map((c) => ({
               reviewer: c.reviewer,
               verdict: c.verdict,
@@ -671,7 +673,7 @@ export async function runEval(
         const date2 = dateOf(deps);
         out.baselinePr = await openBaselinePr(deps, paths.repo, candidate, {
           file: REVIEW_BASELINE_FILE,
-          content: `${JSON.stringify(reviewBaselineOf(review.counts), null, 2)}\n`,
+          content: `${JSON.stringify(reviewBaselineOf(review.counts, review.scores), null, 2)}\n`,
           slug: "review-eval-baseline",
           spec: REVIEW_EVAL_SPEC,
           commit: `test(evals): review baseline of ${date2}`,

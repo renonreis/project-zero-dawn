@@ -643,6 +643,7 @@ export async function reviewSession(
   paths: Paths,
   a: {
     fixture?: string;
+    rerun?: boolean; // a fixture session run again to confirm a changed result
     pr: number;
     head: string;
     reviewer: Reviewer;
@@ -756,11 +757,34 @@ export async function reviewSession(
   return { kind: "invalid", errors };
 }
 
+// biome-ignore lint/suspicious/noControlCharactersInRegex: strips control characters
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]+/g;
+export const MAX_RECORDED_FINDINGS = 10;
+const MAX_RECORDED_TITLE = 150;
+
+// The blocking findings of a fixture review as data for the run record: capped, and with
+// control characters out of the title and the path.
+export function blockingTitles(
+  review: Review | undefined,
+): { title: string; file: string; line: number | null; severity: string }[] {
+  if (review === undefined) return [];
+  const flat = (text: string, max: number) => text.replace(CONTROL_CHARS, " ").trim().slice(0, max);
+  return review.findings
+    .filter((f) => f.blocking)
+    .slice(0, MAX_RECORDED_FINDINGS)
+    .map((f) => ({
+      title: flat(f.title, MAX_RECORDED_TITLE),
+      file: flat(f.file, MAX_RECORDED_TITLE),
+      line: f.line ?? null,
+      severity: f.severity,
+    }));
+}
+
 // One run record per session attempt. It has no `phase: "final"`, so `toFinal`, the queue
 // and `summarize` skip it.
 function record(
   deps: Pick<ReviewDeps, "flow">,
-  a: { fixture?: string; pr: number; head: string; reviewer: Reviewer },
+  a: { fixture?: string; rerun?: boolean; pr: number; head: string; reviewer: Reviewer },
   attempt: number,
   review: Review | undefined,
   tokens: Usage,
@@ -772,8 +796,11 @@ function record(
       fixture: a.fixture,
       reviewer: a.reviewer,
       attempt,
+      rerun: a.rerun === true,
       valid: review !== undefined,
       blocking: review !== undefined && blockingCount(review) > 0,
+      // What the reviewer blocked on, so noise can be told from a real issue later.
+      blockingFindings: blockingTitles(review),
       tokens,
       at: deps.flow.now().toISOString(),
     });
