@@ -300,8 +300,15 @@ function flowFake(opts: FlowOpts = {}) {
           usage: { output_tokens: 3 },
         }),
       ];
-      for (const e of events) onLine(e);
-      return { exitCode: 0, stderr: "", killed: false };
+      // Like the real runner: a false from onLine kills the process, and `killed` says so.
+      let killed = false;
+      for (const e of events) {
+        if (!onLine(e)) {
+          killed = true;
+          break;
+        }
+      }
+      return { exitCode: 0, stderr: "", killed };
     },
     readFile: (p) => {
       reads.push(p);

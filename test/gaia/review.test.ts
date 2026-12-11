@@ -307,7 +307,9 @@ function fake(opts: Opts = {}) {
           }),
         );
       } else {
-        onLine(resultLine(texts.shift() ?? ""));
+        // Like the real runner: a false from onLine kills the process, and `killed` says so.
+        if (!onLine(resultLine(texts.shift() ?? "")))
+          return { exitCode: 0, stderr: "", killed: true };
       }
       return { exitCode: 0, stderr: "", killed: false };
     },
