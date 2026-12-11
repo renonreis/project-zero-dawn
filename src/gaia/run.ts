@@ -60,6 +60,7 @@ export type Outcome =
   | "usage_limit"
   | "no_changes"
   | "stage_failed"
+  | "needs_answers" // a stage asked the engineer a question (F4.5.2); nothing was pushed
   | "error";
 
 export const rank = (lane: Lane) => LANES_BY_RISK.length - LANES_BY_RISK.indexOf(lane);

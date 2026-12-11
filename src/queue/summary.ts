@@ -57,6 +57,9 @@ function describe(repo: string, s: QueueState): string {
     case "done":
       return `done${s.pr ? `, ${s.pr}` : ""}`;
     case "needs-engineer":
+      if (s.outcome === "needs_answers") {
+        return "waiting for your answers: the questions are in the inbox note; add them to the task file as `answers`, then set a newer queueEntry";
+      }
       return `needs the engineer: its one attempt ended in ${s.outcome}${s.pr ? `, ${s.pr}` : ""}; a new queueEntry re-queues it`;
     default:
       return "ready";

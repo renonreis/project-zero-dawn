@@ -12,6 +12,9 @@ export type Caps = {
   retries: number;
   flowRetries?: number; // flow tasks only; the runner defaults it to DEFAULT_FLOW_RETRIES
 };
+// The engineer's answers to the questions of a parked run (F4.5.2).
+export type Answer = { question: string; answer: string };
+export const MAX_ANSWERS = 10;
 export type Task = {
   id: string;
   function: (typeof FUNCTIONS)[number];
@@ -28,6 +31,7 @@ export type Task = {
   dependsOn?: string[]; // task ids whose latest PR must be merged first
   dependsOnPr?: number[]; // PRs the engineer opened that must be merged first
   queueEntry?: string; // ISO timestamp; a newer one re-queues the task
+  answers?: Answer[]; // flow tasks only; code copies them into the spec and the prompts
 };
 
 export const DEFAULT_CAPS: Caps = { turns: 40, wallMinutes: 20, outputTokens: 200_000, retries: 2 };
@@ -97,6 +101,7 @@ export function validateTask(data: unknown): TaskResult {
     else if (d.function !== "hephaestus")
       errors.push('flow: a "feature" task needs function "hephaestus"');
   }
+  answersField(d, errors);
   queueFields(d, errors);
   // A task with a status is a proposal (F2.5). It must not run until the engineer removes it.
   if ("status" in d)
@@ -106,6 +111,29 @@ export function validateTask(data: unknown): TaskResult {
     ok: true,
     task: { ...(d as unknown as Task), context: context as string[], caps: caps as Caps },
   };
+}
+
+// `answers`: 1 to 10 of { question, answer }, both non-empty strings, nothing else. An empty
+// list is invalid, so a task cannot claim answers it does not have.
+function answersField(d: Record<string, unknown>, errors: string[]): void {
+  if (d.answers === undefined) return;
+  const list = d.answers;
+  if (d.flow !== "feature") {
+    errors.push('answers: only a "feature" flow task takes answers');
+    return;
+  }
+  if (!Array.isArray(list) || list.length === 0 || list.length > MAX_ANSWERS) {
+    errors.push(`answers: a list of 1 to ${MAX_ANSWERS} { question, answer }`);
+    return;
+  }
+  const ok = list.every(
+    (a) =>
+      isRecord(a) &&
+      Object.keys(a).sort().join() === "answer,question" &&
+      nonEmpty(a.question) &&
+      nonEmpty(a.answer),
+  );
+  if (!ok) errors.push("answers: every item is { question, answer }, both non-empty strings");
 }
 
 const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
