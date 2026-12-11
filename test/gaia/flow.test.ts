@@ -474,7 +474,7 @@ test("flow run: each stage prompt comes from the control copy, with the task and
     const call = f.claudeCalls.find((c) => c.stage === stage);
     const prompt = call?.args.at(-1) ?? "";
     assert.ok(prompt.startsWith(`PROMPT-${stage} for docs-glossary`), stage);
-    assert.match(prompt, /## Task\nGoal: Write a glossary\.\nEffort: Low\./);
+    assert.match(prompt, /## Task\nGoal: Write a glossary\.\nEffort: Low\.\nLane: green\n/);
   }
   const promptOf = (s: string) => f.claudeCalls.find((c) => c.stage === s)?.args.at(-1) ?? "";
   assert.match(promptOf("scope"), /path="AGENTS.md"[\s\S]*path="docs\/scope\/scope.md"/);
@@ -741,13 +741,25 @@ test("flow run: turns are capped per stage", async () => {
 });
 
 test("flow run: a lane above the task's lane stops the run without a retry", async () => {
-  const f = flowFake({
-    finals: { architect: [planFinal({ files: ["src/gaia/x.ts"] })] },
-    writes: { develop: [["src/gaia/x.ts"]] },
-  });
+  // Develop writes a red file that the plan did not name: the diff check stops the run.
+  const f = flowFake({ writes: { develop: [["src/a.ts", "src/gaia/x.ts"]] } });
   assert.equal(await runFlow(mkTask(), PATHS, f.deps), "lane_exceeded");
   assert.equal(f.claudeCalls.filter((c) => c.stage === "develop").length, 1);
   assert.ok(!f.calls.some((c) => c.startsWith("sandbox-exec")));
+  assert.ok(!pushed(f));
+});
+
+test("flow run: a plan above the task's lane stops the run before develop", async () => {
+  const f = flowFake({
+    finals: { architect: [planFinal({ files: ["src/a.ts", "src/gaia/x.ts", "src/hooks/y.ts"] })] },
+    writes: { develop: [["src/gaia/x.ts"]] },
+  });
+  assert.equal(await runFlow(mkTask(), PATHS, f.deps), "lane_exceeded");
+  // No retry of the architect, and no develop session spent on a plan that cannot pass.
+  assert.deepEqual(stagesOf(f), ["scope", "architect"]);
+  assert.match(String(finalOf(f)?.detail), /the plan needs a file above the task's lane/);
+  assert.match(String(finalOf(f)?.detail), /src\/gaia\/x\.ts matches red path glob/);
+  assert.match(String(finalOf(f)?.detail), /and 1 more planned file/);
   assert.ok(!pushed(f));
   // The same change is fine for a red task.
   const g = flowFake({
