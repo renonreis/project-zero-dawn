@@ -170,6 +170,7 @@ The draft listed these as open questions, and under A12 it stopped until the eng
 5. **Parked runs in the night loop:** they neither reset nor add to the consecutive-failure count.
 6. **Flow evals that ask questions:** `needs_answers` counts as not passed.
 7. **Harder fixtures:** 4 harder bug fixtures and 3 harder clean fixtures are added to the 10, before the review-prompt PR.
+8. **Noisy results (2026-12-11):** a fixture result that differs from the baseline's is run once more, and it counts only when the second run agrees. This replaces "no second try" in decision 4. Taken after r07 was false-blocked by both reviewers in one run and clean in the runs before and after.
 
 ## Found while designing
 
@@ -190,3 +191,22 @@ Each PR of this slice adds its behaviour choices here, under its PR number, when
 - The status description joins the suites' texts and is cut at 140 characters, so a verdict may fall past the cut. The report file has all of it.
 
 **#69, baseline.** Both reviewers found 6 of 6 and had 0 of 4 false blocks (20 sessions, 28,169 output tokens). The fixtures were too easy to show improvement, so 7 harder ones were added before PR 3 (engineer decision, 2026-12-10).
+
+**#70, harder fixtures.** 4 bug fixtures (r11 to r14) and 3 clean ones (r15 to r17), 17 in all. Their planted bugs are subtler: a check dropped by a shared reader, a status posted on a head that moved during the run, model text written raw into the PR body, and the ISO week of a date near New Year.
+
+**#71, 17-fixture baseline.** Opus found 9 of 10, sonnet 7 of 10, and each had 1 of 7 false blocks, both on r07 (43,473 output tokens). r07 was clean in the runs before and after, which led to decision 8.
+
+**#72, confirm-on-change.**
+
+- `--update-baseline` writes each reviewer's result per fixture (`fixtures` in `evals/review/baseline.json`). A baseline run has no reruns.
+- A result that differs from that record is run once more. When the two runs disagree, the baseline's result counts.
+- A baseline with no per-fixture record runs with no reruns, and the report says so. One whose record does not fit the fixtures is `no-baseline`.
+- The run records of the eval sessions list the blocking findings (title, file, line, severity).
+
+**#73, per-fixture baseline.** Opus found 9 of 10, sonnet 6 of 10, and neither had a false block (about 47,600 output tokens). Both missed r14; sonnet also missed r04, r12 and r13.
+
+**#74, review rules (PR 3).**
+
+- `parseReview` makes `line` a required positive integer. A finding without one makes the review invalid. The review comment shows `file:line`.
+- The review prompt adds "evidence or silence" (name and quote the file and line; a doubt not confirmed is not a finding) and "leave the tooling's work to the tooling" (no format, style, lint or type findings, and no finding that only asks for tests).
+- Its eval ran both suites, because the PR also changed `src/gaia/schemas.ts`. The 3 flow evals passed. Opus found 9 of 10, sonnet 7 of 10 (r12 newly found and confirmed by a rerun; r04 found once and not confirmed), and neither had a false block. The `line` rule itself is runner code, so that eval did not exercise it.
