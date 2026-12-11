@@ -3,18 +3,38 @@
   "evals": {
     "eval-clamp": {
       "passed": true,
+      "retries": 1,
+      "outputTokens": 9670
+    },
+    "eval-diff-stat": {
+      "passed": true,
       "retries": 0,
-      "outputTokens": 6611
+      "outputTokens": 13390
+    },
+    "eval-lane-of": {
+      "passed": true,
+      "retries": 0,
+      "outputTokens": 12464
     },
     "eval-parse-duration": {
       "passed": true,
-      "retries": 1,
-      "outputTokens": 12170
+      "retries": 0,
+      "outputTokens": 9099
+    },
+    "eval-report-duration": {
+      "passed": true,
+      "retries": 0,
+      "outputTokens": 10004
+    },
+    "eval-run-report": {
+      "passed": true,
+      "retries": 0,
+      "outputTokens": 13958
     },
     "eval-slugify": {
       "passed": true,
-      "retries": 0,
-      "outputTokens": 7325
+      "retries": 1,
+      "outputTokens": 9257
     }
   }
 }
