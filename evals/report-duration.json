@@ -1,0 +1,51 @@
+{
+  "id": "eval-report-duration",
+  "function": "hephaestus",
+  "flow": "feature",
+  "lane": "green",
+  "spec": "docs/specs/eval-report-duration.md",
+  "model": "claude-sonnet-5-5",
+  "goal": "Add src/evals-sandbox/duration.ts: a pure function formatDuration(ms: number): string that prints a run's wall time for the report, as hours, minutes and seconds (for example 3725000 -> \"1h 2m 5s\", 65000 -> \"1m 5s\"). The engineer has not decided what a duration under one second shows (for example \"0s\" or \"<1s\"), nor what a negative or non-finite input does.",
+  "effort": "Low. Plain TypeScript runnable with `node file.ts` (erasable syntax only, .ts imports), no dependencies.",
+  "doneWhen": [
+    {
+      "label": "check and tests pass",
+      "run": "pnpm check && pnpm test"
+    },
+    {
+      "label": "src/evals-sandbox/duration.ts exists",
+      "run": "test -f src/evals-sandbox/duration.ts"
+    },
+    {
+      "label": "formatDuration follows the engineer's answers",
+      "run": "node --input-type=module -e 'import assert from \"node:assert/strict\"; import { formatDuration } from \"./src/evals-sandbox/duration.ts\"; const want = [[3725000, \"1h 2m 5s\"], [65000, \"1m 5s\"], [5000, \"5s\"], [0, \"0s\"], [1, \"<1s\"], [999, \"<1s\"], [1000, \"1s\"], [65999, \"1m 5s\"], [3605000, \"1h 0m 5s\"], [3600000, \"1h 0m 0s\"], [60000, \"1m 0s\"], [-1, \"n/a\"], [NaN, \"n/a\"], [Infinity, \"n/a\"], [-Infinity, \"n/a\"]]; for (const [ms, text] of want) assert.equal(formatDuration(ms), text, `formatDuration(${ms})`);'"
+    }
+  ],
+  "context": [],
+  "caps": {
+    "turns": 40,
+    "wallMinutes": 30,
+    "outputTokens": 150000,
+    "retries": 2,
+    "flowRetries": 4
+  },
+  "answers": [
+    {
+      "question": "What does formatDuration print for a duration under one second, including 0 ms?",
+      "answer": "\"0s\" for exactly 0 ms, and \"<1s\" for 1 to 999 ms."
+    },
+    {
+      "question": "What happens to the leftover milliseconds above whole seconds, for example 65999 ms?",
+      "answer": "Round down (floor): 65999 ms prints \"1m 5s\"."
+    },
+    {
+      "question": "Are zero units shown when a bigger unit is present, for example 3605000 ms and 3600000 ms?",
+      "answer": "Show every unit after the first non-zero one: \"1h 0m 5s\" and \"1h 0m 0s\"."
+    },
+    {
+      "question": "What does formatDuration do with a negative, NaN or infinite input?",
+      "answer": "Return the fixed string \"n/a\"; never throw."
+    }
+  ],
+  "pin": "a0ca7790e138404816b1b6426733b56927475c51"
+}

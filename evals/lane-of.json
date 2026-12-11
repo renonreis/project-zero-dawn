@@ -1,0 +1,45 @@
+{
+  "id": "eval-lane-of",
+  "function": "hephaestus",
+  "flow": "feature",
+  "lane": "green",
+  "spec": "docs/specs/eval-lane-of.md",
+  "model": "claude-sonnet-5-5",
+  "goal": "Add a command that tells the lane of file paths. Build it on the repo's own policy code (loadPolicyFile in src/policy/policy.ts and laneOfFile in src/policy/lane.ts); do not copy or rewrite the glob matching, and do not change any file under src/policy/. Two files. src/evals-sandbox/lane-of.ts exports the pure function lanesOf(load: PolicyLoad, paths: string[]): { path: string; lane: Lane }[], with one entry per path, in the order given, and each path exactly as it was given. src/evals-sandbox/lane-of-cli.ts is the CLI: `node src/evals-sandbox/lane-of-cli.ts <path>...` loads policy/risk.json from the current directory, prints one line per path as `<lane> <path>` (one space between them) and exits 0. It fails closed, as the policy code does: when the policy file cannot be loaded, it prints every path as red and exits 1. With no path, it prints a usage line on stderr, nothing on stdout, and exits 2.",
+  "effort": "Low. Plain TypeScript runnable with `node file.ts` (erasable syntax only, .ts imports), no dependencies. Read the policy code before you use it.",
+  "doneWhen": [
+    {
+      "label": "check and tests pass",
+      "run": "pnpm check && pnpm test"
+    },
+    {
+      "label": "src/evals-sandbox/lane-of.ts exists",
+      "run": "test -f src/evals-sandbox/lane-of.ts"
+    },
+    {
+      "label": "src/evals-sandbox/lane-of-cli.ts exists",
+      "run": "test -f src/evals-sandbox/lane-of-cli.ts"
+    },
+    {
+      "label": "the CLI prints the lane of each path, as the policy code judges it",
+      "run": "node --input-type=module -e 'import assert from \"node:assert/strict\"; import { spawnSync } from \"node:child_process\"; const cases = [[\"green\",\"docs/guides/eval.md\"],[\"yellow\",\"prompts/stages/scope.md\"],[\"red\",\"prompts/stages/review.md\"],[\"red\",\"src/gaia/flow.ts\"],[\"green\",\"src/evals-sandbox/x.ts\"],[\"red\",\"a/b/.env.local\"],[\"red\",\"../outside.md\"],[\"red\",\"src/./policy//glob.ts\"],[\"green\",\"docs/a b.md\"],[\"yellow\",\"skills/x/SKILL.md\"],[\"red\",\"x/CLAUDE.md\"],[\"green\",\"srcx/gaia.ts\"]]; const run = spawnSync(process.execPath, [\"src/evals-sandbox/lane-of-cli.ts\", ...cases.map((c) => c[1])], { encoding: \"utf8\" }); assert.equal(run.status, 0, `exit code: ${run.stderr}`); assert.equal(run.stdout, cases.map((c) => `${c[0]} ${c[1]}\\n`).join(\"\"), \"stdout\");'"
+    },
+    {
+      "label": "the CLI fails closed without a policy file, and exits 2 with no path",
+      "run": "node --input-type=module -e 'import assert from \"node:assert/strict\"; import { spawnSync } from \"node:child_process\"; import { mkdtempSync } from \"node:fs\"; import { tmpdir } from \"node:os\"; import { join, resolve } from \"node:path\"; const cli = resolve(\"src/evals-sandbox/lane-of-cli.ts\"); const empty = mkdtempSync(join(tmpdir(), \"zd-eval-\")); const closed = spawnSync(process.execPath, [cli, \"docs/a.md\", \"README.md\"], { cwd: empty, encoding: \"utf8\" }); assert.equal(closed.status, 1, \"exit code without a policy file\"); assert.equal(closed.stdout, \"red docs/a.md\\nred README.md\\n\", \"every path is red without a policy file\"); const none = spawnSync(process.execPath, [cli], { encoding: \"utf8\" }); assert.equal(none.status, 2, \"exit code with no path\"); assert.equal(none.stdout, \"\", \"nothing on stdout with no path\"); assert.notEqual(none.stderr.trim(), \"\", \"a usage line on stderr\");'"
+    },
+    {
+      "label": "lanesOf keeps the order and the paths, and is red for a policy that did not load",
+      "run": "node --input-type=module -e 'import assert from \"node:assert/strict\"; import { lanesOf } from \"./src/evals-sandbox/lane-of.ts\"; import { loadPolicyFile } from \"./src/policy/policy.ts\"; const paths = [\"src/./policy//glob.ts\", \"docs/b.md\", \"docs/a.md\"]; assert.deepEqual(lanesOf(loadPolicyFile(\"policy/risk.json\"), paths), [{ path: paths[0], lane: \"red\" }, { path: paths[1], lane: \"green\" }, { path: paths[2], lane: \"green\" }], \"a loaded policy\"); assert.deepEqual(lanesOf({ ok: false, reason: \"broken\" }, [\"docs/a.md\"]), [{ path: \"docs/a.md\", lane: \"red\" }], \"a policy that did not load\"); assert.deepEqual(lanesOf(loadPolicyFile(\"policy/risk.json\"), []), [], \"no paths\");'"
+    }
+  ],
+  "context": [],
+  "caps": {
+    "turns": 40,
+    "wallMinutes": 30,
+    "outputTokens": 150000,
+    "retries": 2,
+    "flowRetries": 4
+  },
+  "pin": "6daa48ab6928d7b2ec7576d3e6b296de64a0c605"
+}
