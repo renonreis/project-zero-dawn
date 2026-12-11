@@ -106,8 +106,20 @@ test("gaia with ZD_FUNCTION: edits inside the function's files pass, others are 
   for (const path of ["test/a.test.ts", "docs/guides/g.md", "README.md", "package.json"]) {
     const d = decidePreToolUse(edit(`${ROOT}/${path}`), ctx(STAGE));
     assert.equal(d.action, "deny", path);
-    assert.match(d.reason, /owned by "hephaestus"/);
+    // The reason names the stage the model was told, never the function label, and a next step.
+    assert.match(
+      d.reason,
+      /is not a file the develop stage may write\. Do not write it another way\./,
+    );
+    assert.match(d.reason, /say so in your final message\.$/);
+    assert.doesNotMatch(d.reason, /hephaestus/);
   }
+  // With no stage set, the function label is all there is to name.
+  const bare = decidePreToolUse(
+    edit(`${ROOT}/test/a.test.ts`),
+    ctx({ ...STAGE, ZD_STAGE: undefined }),
+  );
+  assert.match(bare.reason, /is not a file "hephaestus" may write\./);
   const tests = { ...STAGE, ZD_FUNCTION: "artemis" };
   assert.equal(decidePreToolUse(edit(`${ROOT}/test/a.test.ts`), ctx(tests)).action, "allow");
   assert.equal(decidePreToolUse(edit(`${ROOT}/src/a.ts`), ctx(tests)).action, "deny");
@@ -121,6 +133,7 @@ test("gaia with ZD_FUNCTION: the lane still applies inside the owned files", () 
   const d = decidePreToolUse(edit(`${ROOT}/src/sobeck/run.ts`), ctx(STAGE));
   assert.equal(d.action, "deny");
   assert.match(d.reason, /red but this task is green/);
+  assert.match(d.reason, /src\/sobeck\/\*\*"\. Do not write it another way\..*final message\.$/);
 });
 
 test("gaia with ZD_FUNCTION: an unknown function, an unreadable map and an empty value deny", () => {
