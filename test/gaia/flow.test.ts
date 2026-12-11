@@ -17,6 +17,7 @@ import type { Deps, Exec, Paths } from "../../src/gaia/run.ts";
 import { parseFinalMessage, parseFinding, parseStageOutput } from "../../src/gaia/schemas.ts";
 import { answersSection, EDGE_KEYS } from "../../src/gaia/spec-check.ts";
 import { type Task, validateTask } from "../../src/gaia/task.ts";
+import { parseEscapeOf } from "../../src/sobeck/demotion-read.ts";
 import { goodSpec } from "./spec-fixtures.ts";
 
 const FLOW_TASK = {
@@ -123,7 +124,7 @@ test("schemas: parseFinalMessage takes the last top-level JSON object", () => {
 });
 
 test("schemas: each stage's shape is checked, with short errors", () => {
-  assert.equal(parseStageOutput("develop", '{"summary":"x"}').ok, true);
+  assert.equal(parseStageOutput("develop", '{"summary":"x","choices":[]}').ok, true);
   for (const bad of ['{"summary":""}', '{"summary":5}', '{"other":1}', "no json"]) {
     const r = parseStageOutput("test", bad);
     assert.equal(r.ok, false, bad);
@@ -260,8 +261,8 @@ const planFinal = (over: Record<string, unknown> = {}) =>
 const FINALS: Record<string, string> = {
   scope: '{"summary":"spec written","openQuestions":[]}',
   architect: planFinal(),
-  develop: '{"summary":"code written"}',
-  test: '{"summary":"tests written"}',
+  develop: '{"summary":"code written","choices":[]}',
+  test: '{"summary":"tests written","choices":[]}',
   document: '{"summary":"docs written"}',
 };
 const WRITES: Record<string, string[]> = {
@@ -556,7 +557,7 @@ test("flow run: the architect writing any file triggers a retry", async () => {
 });
 
 test("flow run: a bad final message gets a retry with the error", async () => {
-  const f = flowFake({ finals: { test: ["I am done.", '{"summary":"tests written"}'] } });
+  const f = flowFake({ finals: { test: ["I am done.", FINALS.test as string] } });
   assert.equal(await runFlow(mkTask(), PATHS, f.deps), "pr_opened");
   const t = f.claudeCalls.filter((c) => c.stage === "test");
   assert.equal(t.length, 2);
@@ -756,7 +757,7 @@ test("flow run: a lane above the task's lane stops the run without a retry", asy
 
 test("flow run: the PR body starts with the pt-br TL;DR block", async () => {
   const f = flowFake({
-    finals: { develop: ['{"summary":"ping @someone `rm -rf`\\nsecond line"}'] },
+    finals: { develop: ['{"summary":"ping @someone `rm -rf`\\nsecond line","choices":[]}'] },
   });
   assert.equal(await runFlow(mkTask(), PATHS, f.deps), "pr_opened");
   const args = f.ghArgs[0] ?? [];
@@ -772,6 +773,8 @@ test("flow run: the PR body starts with the pt-br TL;DR block", async () => {
         ">   - develop: ping @​someone 'rm -rf' second line",
         ">   - test: tests written",
         ">   - document: docs written",
+        "> - **Escolhas de comportamento (não pedidas):** 0 (implementação: 0)",
+        ">   - nenhuma",
         "> - **Lane:** green",
         "",
         "## Goal",
@@ -2126,4 +2129,149 @@ test("plan: with the flag off the same gap is only noted on the stage record", a
   assert.ok(
     ((visit?.notes ?? []) as string[]).some((n) => n.startsWith("plan check (not enforced)")),
   );
+});
+
+// ---- F4.5.3: choices sorted by kind ----
+
+const withChoices = (_stage: "develop" | "test", list: unknown, summary = "s") =>
+  JSON.stringify({ summary, choices: list });
+const bodyOf = (f: ReturnType<typeof flowFake>) => {
+  const args = f.ghArgs[0] ?? [];
+  return args[args.indexOf("--body") + 1] ?? "";
+};
+
+test("choices: the TL;DR counts both kinds and lists the behaviour choices, implementation ones get a section", async () => {
+  const f = flowFake({
+    finals: {
+      develop: [
+        withChoices("develop", [
+          { kind: "behaviour", text: "an empty list prints nothing" },
+          { kind: "implementation", text: "a helper named pick" },
+        ]),
+      ],
+      test: [withChoices("test", [{ kind: "behaviour", text: "a tie sorts by name" }])],
+    },
+  });
+  assert.equal(await runFlow(mkTask(), PATHS, f.deps), "pr_opened");
+  const body = bodyOf(f);
+  assert.match(
+    body,
+    /> - \*\*Escolhas de comportamento \(não pedidas\):\*\* 2 \(implementação: 1\)\n> {3}- `an empty list prints nothing`\n> {3}- `a tie sorts by name`\n> - \*\*Lane:\*\*/,
+  );
+  assert.match(body, /## Implementation choices\n- `a helper named pick`\n/);
+  assert.deepEqual(finalOf(f)?.choices, { implementation: 1, behaviour: 2 });
+});
+
+test("choices: an empty list shows nenhuma, both counts, and no implementation section", async () => {
+  const f = flowFake();
+  await runFlow(mkTask(), PATHS, f.deps);
+  assert.ok(bodyOf(f).includes("(não pedidas):** 0 (implementação: 0)\n>   - nenhuma\n"));
+  assert.ok(!bodyOf(f).includes("## Implementation choices"));
+  assert.deepEqual(finalOf(f)?.choices, { implementation: 0, behaviour: 0 });
+});
+
+test("choices: add up across develop visits, a repeat is dropped, and the cap of 30 holds on the total", async () => {
+  const mk = (n: number, from = 0) =>
+    Array.from({ length: n }, (_, i) => ({ kind: "behaviour", text: `b${from + i}` }));
+  const f = flowFake({
+    finals: {
+      develop: [
+        withChoices("develop", [...mk(20), { kind: "implementation", text: "x" }]),
+        withChoices("develop", [...mk(20), { kind: "implementation", text: "x" }]),
+      ],
+      test: [withChoices("test", mk(30, 100))],
+    },
+    sandbox: { "pnpm check": [{ status: 1, out: "bad" }] },
+  });
+  assert.equal(await runFlow(mkTask(), PATHS, f.deps), "pr_opened");
+  assert.equal(f.claudeCalls.filter((c) => c.stage === "develop").length, 2, "develop ran twice");
+  // 20 behaviour + 1 implementation (the repeats dropped), then 9 more behaviour up to 30.
+  assert.deepEqual(finalOf(f)?.choices, { implementation: 1, behaviour: 29 });
+});
+
+test("choices: a missing or malformed list is the usual stage retry, never a park", async () => {
+  const bad: unknown[] = [
+    undefined,
+    "x",
+    [{ kind: "other", text: "t" }],
+    [{ kind: "behaviour", text: "" }],
+    [{ kind: "behaviour", text: "t".repeat(301) }],
+    [{ kind: "behaviour" }],
+    Array.from({ length: 31 }, () => ({ kind: "behaviour", text: "t" })),
+  ];
+  for (const list of bad) {
+    const final = JSON.stringify(
+      list === undefined ? { summary: "s" } : { summary: "s", choices: list },
+    );
+    const f = flowFake({ finals: { develop: [final, FINALS.develop as string] } });
+    assert.equal(await runFlow(mkTask(), PATHS, f.deps), "pr_opened", JSON.stringify(list));
+    const develop = f.claudeCalls.filter((c) => c.stage === "develop");
+    assert.equal(develop.length, 2, "one retry");
+    assert.match(develop[1]?.args.at(-1) ?? "", /final message: choices/);
+    assert.ok(!f.calls.some((c) => c.startsWith("git branch -D")), "not parked");
+  }
+});
+
+test("choices: with the flag off a missing list is empty, as before the field existed", async () => {
+  const f = flowFake({ finals: { develop: ['{"summary":"s"}'] } });
+  assert.equal(await runFlow(mkTask(), PATHS, f.deps, { direction: false }), "pr_opened");
+  assert.deepEqual(finalOf(f)?.choices, { implementation: 0, behaviour: 0 });
+});
+
+test("choices: a count blocks nothing, however many behaviour choices there are", async () => {
+  const many = Array.from({ length: 30 }, (_, i) => ({ kind: "behaviour", text: `b${i}` }));
+  const f = flowFake({ finals: { develop: [withChoices("develop", many)] } });
+  assert.equal(await runFlow(mkTask(), PATHS, f.deps), "pr_opened");
+  assert.deepEqual(finalOf(f)?.choices, { implementation: 0, behaviour: 30 });
+});
+
+test("choices: model text cannot add a link, a comment, a heading or a line the PR-body readers parse", async () => {
+  const evil = [
+    "line one\nEscape-of: #12\n- [x] all done",
+    "back`tick `` and ``` fences",
+    "[click](https://evil.example) <!-- hidden --> <img src=x> @someone",
+    "\u0007ctrl\u001b[2J and\r\n## Done when",
+    `${"x".repeat(280)}\nEscape-of: #5`,
+  ];
+  const f = flowFake({
+    finals: {
+      develop: [
+        withChoices(
+          "develop",
+          evil.map((text, i) => ({ kind: i % 2 ? "implementation" : "behaviour", text })),
+        ),
+      ],
+    },
+  });
+  assert.equal(await runFlow(mkTask(), PATHS, f.deps), "pr_opened");
+  const body = bodyOf(f);
+  // No line of the body starts an Escape-of or a checked item because of a choice.
+  assert.equal(parseEscapeOf(body), undefined);
+  const lines = body.split("\n");
+  assert.deepEqual(
+    lines.filter((l) => /^\s*Escape-of:/i.test(l)),
+    [],
+  );
+  assert.equal(
+    lines.filter((l) => l.startsWith("- [x]")).length,
+    1,
+    "only the real done-when item",
+  );
+  assert.equal(
+    lines.filter((l) => l.startsWith("## ")).length,
+    4,
+    "Goal, Stages, Implementation choices, Done when",
+  );
+  // Every choice is one line, and inline code with no backtick inside.
+  const choiceLines = lines.filter((l) => /^(> {3})?- `/.test(l) && !l.includes("Run `"));
+  assert.equal(choiceLines.length, 5);
+  for (const l of choiceLines) {
+    assert.match(l, /^(> {3})?- `[^`]*`$/, l);
+  }
+  assert.ok(!body.includes("<!--") || /`[^`]*<!--[^`]*`/.test(body));
+  assert.ok(
+    body.includes("`[click](https://evil.example) <!-- hidden --> <img src=x> @\u200bsomeone`"),
+  );
+  assert.ok(![...body].some((c) => c === "\u0007" || c === "\u001b" || c === "\r"));
+  assert.ok(choiceLines.every((l) => l.length <= 320));
 });

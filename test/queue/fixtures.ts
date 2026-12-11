@@ -36,6 +36,7 @@ export function final(taskId: string, over: Partial<FinalRecord> = {}): FinalRec
     retries: 0,
     outputTokens: 100,
     pr: undefined,
+    choices: undefined,
     ...over,
   };
 }
