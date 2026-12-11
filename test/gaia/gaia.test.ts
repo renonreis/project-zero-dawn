@@ -233,8 +233,10 @@ function fake(
       calls.push(`claude ${args.slice(-2).join(" ").slice(0, 120)}`);
       for (const e of opts.events ?? [
         JSON.stringify({ type: "result", is_error: false, usage: { output_tokens: 3 } }),
-      ])
-        onLine(e);
+      ]) {
+        // Like the real runner: a false from onLine kills the process, and `killed` says so.
+        if (!onLine(e)) return { exitCode: 0, stderr: opts.stderr ?? "", killed: true };
+      }
       return { exitCode: 0, stderr: opts.stderr ?? "", killed: false };
     },
     readFile: (p) => files.get(p) ?? (p.endsWith("policy/risk.json") ? "" : "context text"),
@@ -361,6 +363,8 @@ test("run: an output-token cap kills the session", async () => {
   });
   const f = fake({ events: [big] });
   assert.equal(await runTask(task(), withPolicy(PATHS), f.deps), "cap_reached");
+  // The kill is the cap's, not the wall timer's, so the record names the cap.
+  assert.match(String(f.logs.find((l) => l.phase === "final")?.detail), /output tokens/);
 });
 
 test("run: no changes means no PR", async () => {
