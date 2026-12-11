@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { type EvalDeps, runEval } from "../../src/gaia/eval.ts";
-import { buildReviewPrompt, laneTable, MAX_REVIEW_DIFF_CHARS } from "../../src/gaia/review.ts";
+import {
+  blockingTitles,
+  buildReviewPrompt,
+  laneTable,
+  MAX_RECORDED_FINDINGS,
+  MAX_REVIEW_DIFF_CHARS,
+} from "../../src/gaia/review.ts";
 import {
   type BugExpect,
   type Counts,
@@ -12,9 +18,11 @@ import {
   type FixtureFile,
   findsBug,
   HIDDEN_PATHS,
+  type Outcome,
   parseFixture,
   parseReviewBaseline,
   REVIEW_BASELINE_FILE,
+  renderReviewReport,
   reviewBaselineOf,
   reviewSuiteState,
   routingChange,
@@ -166,26 +174,24 @@ test("fixture files: 10 planted bugs and 7 clean ones, each with a small patch",
   assert.equal(names.length, 34 + (names.includes("baseline.json") ? 1 : 0));
 });
 
-test("the committed baseline was made for another fixture set, so the runner says no-baseline", () => {
+test("the committed baseline fits the committed fixture set", () => {
   const dir = new URL("../../evals/review/", import.meta.url);
   const parsed = parseReviewBaseline(readFileSync(new URL("baseline.json", dir), "utf8"));
   assert.ok(parsed.ok);
   if (!parsed.ok) return;
-  const fixtures = readdirSync(dir)
+  const kinds = readdirSync(dir)
     .filter((n) => n.endsWith(".json") && n !== "baseline.json")
     .map((n) => {
       const f = parseFixture(readFileSync(new URL(n, dir), "utf8"));
       assert.ok(f.ok, n);
       return f.ok ? f.value.expect.kind : "clean";
     });
-  const bugs = fixtures.filter((k) => k === "bug").length;
+  const bugs = kinds.filter((k) => k === "bug").length;
   for (const reviewer of ["opus", "sonnet"] as const) {
-    const base = parsed.value.reviewers[reviewer];
-    const c = compareReview(reviewer, base, C(bugs, bugs, 0, fixtures.length - bugs));
-    // This holds until `--update-baseline` runs for the 17 fixtures.
-    assert.equal(c.verdict, "no-baseline", reviewer);
-    assert.match(c.reasons.join(" "), /fixture set changed/);
+    const base: Counts = parsed.value.reviewers[reviewer];
+    assert.deepEqual([base.bugs, base.clean], [bugs, kinds.length - bugs], reviewer);
   }
+  assert.equal(parsed.value.fixturesProblem, undefined);
 });
 
 test("the flow eval reader ignores evals/review/", () => {
@@ -465,6 +471,7 @@ type SuiteOpts = {
   bodyLines?: number; // lines of the expected file at the patched head
   answer?: (id: string, reviewer: "opus" | "sonnet") => string;
   usageLimitOn?: string; // fixture id
+  usageLimitAtSession?: number; // the session with this 1-based number hits the limit
   stillThere?: string[]; // hidden paths that `rm` does not remove
   raw?: string;
   extraListing?: string[];
@@ -578,7 +585,7 @@ function fakeSuite(opts: SuiteOpts = {}) {
         commitsBefore: calls.filter((c) => c.line.includes(" commit ")).length,
         hiddenLeft: HIDDEN_PATHS.filter((h) => present.has(`${cwd}/${h}`)),
       });
-      if (opts.usageLimitOn === id) {
+      if (opts.usageLimitOn === id || opts.usageLimitAtSession === sessions.length) {
         onLine(
           JSON.stringify({
             type: "result",
@@ -1204,6 +1211,12 @@ test("review baseline PR: counts from a run on main go to evals/review/baseline.
   assert.deepEqual(JSON.parse(file?.[1] ?? "{}"), {
     version: 1,
     reviewers: { opus: C(2, 2, 0, 2), sonnet: C(2, 2, 0, 2) },
+    fixtures: {
+      "r01-b": { opus: "found", sonnet: "found" },
+      "r02-c": { opus: "clean", sonnet: "clean" },
+      "r03-b": { opus: "found", sonnet: "found" },
+      "r04-c": { opus: "clean", sonnet: "clean" },
+    },
   });
   const commit = f.calls.find((c) => c.cmd === "git" && c.line.includes(" commit -q -m "));
   assert.match(commit?.line ?? "", /test\(evals\): review baseline of 2026-12-10/);
@@ -1243,4 +1256,299 @@ test("flow baseline PR still goes through the generic opener unchanged", async (
   assert.match(commit?.line ?? "", /test\(evals\): baseline of 2026-12-10$/);
   assert.equal(commit?.env?.ZD_SPEC, "docs/architecture/slice-3.md");
   assert.ok(f.calls.some((c) => c.line === "branch -D zd/artemis/eval-baseline-2026-12-10"));
+});
+
+// ---- confirming a changed result with one rerun ----
+
+const IDS = ["r01-b", "r02-c", "r03-b", "r04-c"] as const;
+type Row = Record<(typeof IDS)[number], [Outcome, Outcome]>; // [opus, sonnet]
+const ALL_GOOD: Row = {
+  "r01-b": ["found", "found"],
+  "r02-c": ["clean", "clean"],
+  "r03-b": ["found", "found"],
+  "r04-c": ["clean", "clean"],
+};
+// A baseline with a per-fixture record whose counts are computed from it.
+function withRecord(row: Row, mutate?: (data: Record<string, unknown>) => void): string {
+  const fixtures = Object.fromEntries(
+    Object.entries(row).map(([id, [opus, sonnet]]) => [id, { opus, sonnet }]),
+  );
+  const counts = (i: 0 | 1): Counts => {
+    const rs = Object.values(row).map((r) => r[i]);
+    const n = (o: Outcome) => rs.filter((x) => x === o).length;
+    return C(n("found"), n("found") + n("missed"), n("false-block"), n("clean") + n("false-block"));
+  };
+  const data: Record<string, unknown> = {
+    version: 1,
+    reviewers: { opus: counts(0), sonnet: counts(1) },
+    fixtures,
+  };
+  mutate?.(data);
+  return JSON.stringify(data);
+}
+// The answer of each session, by its number for that fixture and reviewer (1 first, 2 rerun).
+function scripted(
+  script: (id: string, reviewer: "opus" | "sonnet", nth: number) => "hit" | "miss" | "block",
+) {
+  const seen = new Map<string, number>();
+  return (id: string, reviewer: "opus" | "sonnet") => {
+    const key = `${id}/${reviewer}`;
+    const nth = (seen.get(key) ?? 0) + 1;
+    seen.set(key, nth);
+    const what = script(id, reviewer, nth);
+    return what === "hit" || what === "block" ? msg([finding()]) : msg([]);
+  };
+}
+const idealAnswer = (id: string) => (id.endsWith("-b") ? ("hit" as const) : ("miss" as const));
+
+test("rerun: an improvement counts when the rerun agrees with it", async () => {
+  const f = fakeSuite({
+    baseline: withRecord({ ...ALL_GOOD, "r01-b": ["missed", "found"] }),
+    answer: scripted((id) => idealAnswer(id)),
+  });
+  const out = await suite(f);
+  assert.equal(out.reruns, 1);
+  assert.equal(f.sessions.length, 9, "one session more, for opus on r01-b only");
+  const s = out.scores.find((x) => x.fixture === "r01-b" && x.reviewer === "opus");
+  assert.deepEqual([s?.first, s?.rerun, s?.outcome], ["found", "found", "found"]);
+  assert.equal(out.counts.opus.found, 2);
+  assert.equal(out.rerunNote, undefined);
+});
+
+test("rerun: an improvement the rerun does not repeat is not counted", async () => {
+  const f = fakeSuite({
+    baseline: withRecord({ ...ALL_GOOD, "r01-b": ["missed", "found"] }),
+    answer: scripted((id, r, nth) =>
+      id === "r01-b" && r === "opus" && nth === 2 ? "miss" : idealAnswer(id),
+    ),
+  });
+  const out = await suite(f);
+  const s = out.scores.find((x) => x.fixture === "r01-b" && x.reviewer === "opus");
+  assert.deepEqual([s?.first, s?.rerun, s?.outcome], ["found", "missed", "missed"]);
+  assert.equal(out.counts.opus.found, 1, "the baseline's result stays");
+});
+
+test("rerun: a regression counts only when the rerun repeats it", async () => {
+  const miss = scripted((id, r) => (r === "opus" && id.endsWith("-b") ? "miss" : idealAnswer(id)));
+  const f = fakeSuite({ baseline: withRecord(ALL_GOOD), answer: miss });
+  const out = await suite(f);
+  assert.equal(out.reruns, 2);
+  assert.deepEqual(out.counts.opus, C(0, 2, 0, 2));
+  assert.equal(out.comparisons.find((c) => c.reviewer === "opus")?.verdict, "regression");
+  assert.equal(out.state, "failure");
+});
+
+test("rerun: a regression that does not repeat leaves the baseline's result and the verdict ok", async () => {
+  const f = fakeSuite({
+    baseline: withRecord(ALL_GOOD),
+    answer: scripted((id, r, nth) =>
+      r === "opus" && id.endsWith("-b") && nth === 1 ? "miss" : idealAnswer(id),
+    ),
+  });
+  const out = await suite(f);
+  assert.equal(out.reruns, 2);
+  assert.deepEqual(out.counts.opus, C(2, 2, 0, 2));
+  assert.equal(out.state, "success");
+  assert.ok(
+    out.scores.some((s) => s.first === "missed" && s.rerun === "found" && s.outcome === "found"),
+  );
+});
+
+test("rerun: a false block is confirmed or dropped the same way", async () => {
+  const run = async (second: "block" | "miss") => {
+    const f = fakeSuite({
+      baseline: withRecord(ALL_GOOD),
+      answer: scripted((id, r, nth) =>
+        id === "r02-c" && r === "sonnet" ? (nth === 1 ? "block" : second) : idealAnswer(id),
+      ),
+    });
+    return suite(f);
+  };
+  const confirmed = await run("block");
+  assert.equal(confirmed.counts.sonnet.falseBlocks, 1);
+  assert.equal(confirmed.comparisons.find((c) => c.reviewer === "sonnet")?.verdict, "regression");
+  const dropped = await run("miss");
+  assert.equal(dropped.counts.sonnet.falseBlocks, 0);
+  assert.equal(dropped.state, "success");
+});
+
+test("rerun: nothing changed means no extra session", async () => {
+  const f = fakeSuite({
+    baseline: withRecord(ALL_GOOD),
+    answer: scripted((id) => idealAnswer(id)),
+  });
+  const out = await suite(f);
+  assert.equal(f.sessions.length, 8);
+  assert.equal(out.reruns, 0);
+  assert.equal(out.state, "success");
+});
+
+test("rerun: a baseline with no per-fixture record never reruns, and the report says so", async () => {
+  const f = fakeSuite({ baseline: GOOD, answer: () => msg([]) });
+  const out = await suite(f);
+  assert.equal(f.sessions.length, 8);
+  assert.equal(out.reruns, 0);
+  assert.match(out.rerunNote ?? "", /no per-fixture record/);
+  assert.match(renderReviewReport(out), /no per-fixture record/);
+  assert.equal(out.comparisons[0]?.verdict, "regression", "counts are compared as before");
+});
+
+test("rerun: a baseline run (--update-baseline) never reruns", async () => {
+  const f = fakeSuite({
+    baseline: withRecord({ ...ALL_GOOD, "r01-b": ["missed", "found"] }),
+    answer: scripted((id) => idealAnswer(id)),
+  });
+  const out = await runReviewSuite(f.deps, PATHS, "/zd/cand", { reruns: false });
+  assert.equal(f.sessions.length, 8);
+  assert.equal(out.reruns, 0);
+  assert.match(out.rerunNote ?? "", /baseline run/);
+  const written = reviewBaselineOf(out.counts, out.scores);
+  assert.deepEqual(written.fixtures?.["r01-b"], { opus: "found", sonnet: "found" });
+  assert.deepEqual(Object.keys(written.fixtures ?? {}), [...IDS]);
+});
+
+test("rerun: a per-fixture record that is invalid or does not fit the fixtures is no-baseline", async () => {
+  const cases: [string, string][] = [
+    [
+      "bad result",
+      withRecord(
+        ALL_GOOD,
+        (d) =>
+          ((d.fixtures as Record<string, unknown>)["r01-b"] = { opus: "great", sonnet: "found" }),
+      ),
+    ],
+    [
+      "one reviewer",
+      withRecord(
+        ALL_GOOD,
+        (d) => ((d.fixtures as Record<string, unknown>)["r01-b"] = { opus: "found" }),
+      ),
+    ],
+    [
+      "counts do not add up",
+      withRecord(ALL_GOOD, (d) => ((d.reviewers as Record<string, Counts>).opus = C(1, 2, 0, 2))),
+    ],
+    ["not an object", withRecord(ALL_GOOD, (d) => (d.fixtures = []))],
+    [
+      "a fixture is missing",
+      withRecord(ALL_GOOD, (d) => delete (d.fixtures as Record<string, unknown>)["r04-c"]),
+    ],
+    [
+      "an unknown fixture",
+      withRecord(
+        ALL_GOOD,
+        (d) =>
+          ((d.fixtures as Record<string, unknown>)["r09-z"] = { opus: "clean", sonnet: "clean" }),
+      ),
+    ],
+  ];
+  for (const [name, baseline] of cases) {
+    const f = fakeSuite({ baseline, answer: scripted((id) => idealAnswer(id)) });
+    const out = await suite(f);
+    assert.equal(f.sessions.length, 8, `${name}: no reruns`);
+    assert.ok(
+      out.comparisons.every((c) => c.verdict === "no-baseline"),
+      name,
+    );
+    assert.equal(out.state, "failure", name);
+    assert.match(out.rerunNote ?? "", /^No reruns: the per-fixture baseline record/, name);
+  }
+  // A fixture of the wrong kind in the record: the counts still add up for a swap.
+  const swapped = withRecord({
+    ...ALL_GOOD,
+    "r01-b": ["clean", "clean"],
+    "r02-c": ["found", "found"],
+  });
+  const f = fakeSuite({ baseline: swapped, answer: scripted((id) => idealAnswer(id)) });
+  const out = await suite(f);
+  assert.ok(out.comparisons.every((c) => c.verdict === "no-baseline"));
+  assert.match(out.rerunNote ?? "", /wrong kind for r01-b/);
+});
+
+test("rerun: the parser keeps the record, and flags an invalid one without failing the file", () => {
+  const ok = parseReviewBaseline(withRecord(ALL_GOOD));
+  assert.ok(ok.ok);
+  if (ok.ok) assert.equal(ok.value.fixtures?.["r02-c"]?.opus, "clean");
+  const old = parseReviewBaseline(GOOD);
+  assert.ok(old.ok);
+  if (old.ok) assert.equal(old.value.fixtures, undefined);
+  const bad = parseReviewBaseline(withRecord(ALL_GOOD, (d) => (d.fixtures = { "r01-b": 1 })));
+  assert.ok(bad.ok);
+  if (bad.ok) assert.match(bad.value.fixturesProblem ?? "", /r01-b/);
+  const mixed = parseReviewBaseline(
+    withRecord(
+      ALL_GOOD,
+      (d) =>
+        ((d.fixtures as Record<string, unknown>)["r01-b"] = { opus: "found", sonnet: "clean" }),
+    ),
+  );
+  assert.ok(mixed.ok);
+  if (mixed.ok) assert.match(mixed.value.fixturesProblem ?? "", /different kinds/);
+});
+
+test("rerun: a usage limit in a rerun ends the run with no result, and the trees are removed", async () => {
+  const f = fakeSuite({
+    baseline: withRecord({ ...ALL_GOOD, "r01-b": ["missed", "found"] }),
+    answer: scripted((id) => idealAnswer(id)),
+    usageLimitAtSession: 9,
+  });
+  await assert.rejects(suite(f), /usage limit during the review eval/);
+  assert.equal(f.sessions.length, 9);
+  assert.equal(f.removedTrees.length, 4);
+});
+
+test("rerun: the report shows the first result, the rerun and the counted one", async () => {
+  const f = fakeSuite({
+    baseline: withRecord({ ...ALL_GOOD, "r01-b": ["missed", "found"] }),
+    answer: scripted((id, r, nth) =>
+      id === "r01-b" && r === "opus" && nth === 2 ? "miss" : idealAnswer(id),
+    ),
+  });
+  const text = renderReviewReport(await suite(f));
+  assert.match(text, /\| Fixture \| Reviewer \| First run \| Rerun \| Counted \| Why \|/);
+  assert.match(text, /\| r01-b \| opus \| found \| missed \| missed \|/);
+  assert.match(text, /\| r01-b \| sonnet \| found \| - \| found \|/);
+  assert.match(text, /1 session\(s\) were run again/);
+});
+
+test("rerun: the run records keep the titles of what was blocked, and mark a rerun", async () => {
+  const f = fakeSuite({
+    baseline: withRecord({ ...ALL_GOOD, "r01-b": ["missed", "found"] }),
+    answer: scripted((id) => idealAnswer(id)),
+  });
+  await suite(f);
+  assert.equal(f.logs.length, 9);
+  assert.deepEqual(f.logs[0]?.blockingFindings, [
+    { title: "t", file: "src/a.ts", line: 11, severity: "medium" },
+  ]);
+  assert.equal(f.logs[0]?.rerun, false);
+  assert.equal(f.logs[8]?.rerun, true);
+  assert.deepEqual(f.logs[2]?.blockingFindings, [], "a clean review has nothing to list");
+  assert.ok(
+    f.logs.every((r) => !("findings" in r)),
+    "the review record's counts key is not used",
+  );
+});
+
+test("blocking titles: only blocking findings, capped, no control characters", () => {
+  const many = Array.from({ length: MAX_RECORDED_FINDINGS + 5 }, (_, i) =>
+    finding({ title: `t${i}` }),
+  );
+  assert.equal(blockingTitles(review(...many)).length, MAX_RECORDED_FINDINGS);
+  const [one] = blockingTitles(
+    review(
+      finding({ blocking: false, title: "quiet" }),
+      finding({
+        title: `a\u0007b\nc${"x".repeat(400)}`,
+        file: "src/\u001b[31ma.ts",
+        line: undefined,
+      }),
+    ),
+  );
+  assert.equal(one?.title.length, 150);
+  assert.match(one?.title ?? "", /^a b c/);
+  assert.equal(one?.file, "src/ [31ma.ts");
+  assert.equal(one?.line, null);
+  assert.deepEqual(blockingTitles(review(finding({ blocking: false }))), []);
+  assert.deepEqual(blockingTitles(undefined), []);
 });
