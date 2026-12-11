@@ -172,7 +172,7 @@ export type ReviewFinding = {
   severity: Severity;
   blocking: boolean; // computed by code: the model's flag, or severity high
   file: string;
-  line?: number;
+  line: number; // required (F4.5.4): a finding without file:line evidence is not made
   title: string;
   detail: string;
   evidence: string;
@@ -217,15 +217,13 @@ export function parseReview(message: string, diffPaths: ReadonlySet<string>): Va
         errors.push(`${at}.file: a path that the diff touches`);
       }
       if (
-        f.line !== undefined &&
-        f.line !== null &&
         !(
           Number.isInteger(f.line) &&
           (f.line as number) >= 1 &&
           (f.line as number) <= MAX_REVIEW_LINE
         )
       ) {
-        errors.push(`${at}.line: a positive integer, or left out`);
+        errors.push(`${at}.line: a positive integer`);
       }
       if (f.blocking !== undefined && typeof f.blocking !== "boolean") {
         errors.push(`${at}.blocking: true or false`);
@@ -242,7 +240,7 @@ export function parseReview(message: string, diffPaths: ReadonlySet<string>): Va
         severity: f.severity as Severity,
         blocking: f.blocking === true || f.severity === "high",
         file: f.file as string,
-        ...(typeof f.line === "number" ? { line: f.line } : {}),
+        line: f.line as number,
         title: f.title as string,
         detail: f.detail as string,
         evidence: f.evidence as string,
