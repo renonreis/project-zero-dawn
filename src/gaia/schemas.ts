@@ -3,10 +3,35 @@
 
 import { normalizePath } from "../policy/glob.ts";
 import type { StageName } from "./flow.ts";
+import { EDGE_KEYS } from "./spec-check.ts";
 
-export type Plan = { approach: string; files: string[]; risks: string[] };
-export type Summary = { summary: string };
+// F4.5.1 and F4.5.2. While this is false, a stage that gives no `openQuestions` has none, and
+// the spec and plan checks of F4.5.1 only report (see `spec-check.ts` and `validatePlan`).
+// A non-empty question list parks the run either way. The prompt PR turns it on.
+export const DIRECTION_REQUIRED: boolean = false;
+
+export type Question = {
+  question: string;
+  why: string;
+  options?: string[];
+  recommendation?: string;
+};
+export type Guard = { id: string; how: string };
+export type EdgeCases = Record<(typeof EDGE_KEYS)[number], string>;
+export type Plan = {
+  approach: string;
+  files: string[];
+  risks: string[];
+  openQuestions: Question[];
+  // Present only when valid. Required while DIRECTION_REQUIRED is on.
+  guards?: Guard[];
+  edgeCases?: EdgeCases;
+};
+export type Summary = { summary: string; openQuestions: Question[] };
 export type StageOutput = Summary | Plan;
+
+// What `parseStageOutput` knows besides the message: the rules of the spec, for the plan.
+export type ParseContext = { direction?: boolean; ruleIds?: readonly string[] };
 
 export type Parsed = { ok: true; value: Record<string, unknown> } | { ok: false; error: string };
 export type Validated<T> = { ok: true; value: T } | { ok: false; errors: string[] };
@@ -60,9 +85,86 @@ function matchingBrace(text: string, start: number): number {
 const text = (v: unknown, max: number): v is string =>
   typeof v === "string" && v.trim() !== "" && v.length <= max;
 
-function validateSummary(v: Record<string, unknown>): Validated<Summary> {
-  if (!text(v.summary, 1000)) return { ok: false, errors: ["summary: a non-empty string"] };
-  return { ok: true, value: { summary: v.summary } };
+export const MAX_QUESTIONS = 10;
+const MAX_OPTIONS = 5;
+
+export type QuestionRead =
+  | { kind: "none" }
+  | { kind: "questions"; list: Question[] }
+  // A list that is missing or malformed. With the flag on it parks the run: it counts as not empty.
+  | { kind: "unreadable"; reason: string };
+
+// The `openQuestions` list of a final message (F4.5.2). A missing list reads as empty while
+// the flag is off. A malformed one reads as empty too (as before this field existed) and is
+// said in `ignored`; with the flag on, both are `unreadable`.
+export function readQuestions(
+  v: Record<string, unknown>,
+  direction: boolean = DIRECTION_REQUIRED,
+): QuestionRead & { ignored?: string } {
+  const list = v.openQuestions;
+  const bad = (reason: string): QuestionRead & { ignored?: string } =>
+    direction ? { kind: "unreadable", reason } : { kind: "none", ignored: reason };
+  if (list === undefined) return bad("openQuestions is missing");
+  if (!Array.isArray(list)) return bad("openQuestions is not a list");
+  if (list.length === 0) return { kind: "none" };
+  if (list.length > MAX_QUESTIONS) return bad(`openQuestions has more than ${MAX_QUESTIONS} items`);
+  const out: Question[] = [];
+  for (const [i, q] of list.entries()) {
+    const at = `openQuestions[${i}]`;
+    if (typeof q !== "object" || q === null || Array.isArray(q))
+      return bad(`${at} is not an object`);
+    const r = q as Record<string, unknown>;
+    if (!text(r.question, 500)) return bad(`${at}.question: a non-empty string`);
+    if (!text(r.why, 1000)) return bad(`${at}.why: a non-empty string`);
+    const item: Question = { question: r.question, why: r.why };
+    if (r.options !== undefined) {
+      const o = r.options;
+      if (!Array.isArray(o) || o.length > MAX_OPTIONS || !o.every((x) => text(x, 300))) {
+        return bad(`${at}.options: at most ${MAX_OPTIONS} non-empty strings`);
+      }
+      item.options = o as string[];
+    }
+    if (r.recommendation !== undefined) {
+      if (!text(r.recommendation, 500)) return bad(`${at}.recommendation: a non-empty string`);
+      item.recommendation = r.recommendation;
+    }
+    out.push(item);
+  }
+  return { kind: "questions", list: out };
+}
+
+// Only the questions of a final message, for the stages that may ask. Nothing else in the
+// message is checked: a stage that asks may have left its work unfinished.
+export function parseQuestions(
+  stage: StageName,
+  message: string,
+  direction: boolean = DIRECTION_REQUIRED,
+): QuestionRead & { ignored?: string } {
+  if (stage !== "scope" && stage !== "architect") return { kind: "none" };
+  const parsed = parseFinalMessage(message);
+  // No JSON at all is the ordinary retry, not a question.
+  if (!parsed.ok) return { kind: "none" };
+  return readQuestions(parsed.value, direction);
+}
+
+function validateSummary(
+  v: Record<string, unknown>,
+  stage: StageName,
+  ctx: ParseContext,
+): Validated<Summary> {
+  const errors: string[] = [];
+  if (!text(v.summary, 1000)) errors.push("summary: a non-empty string");
+  const asks =
+    stage === "scope" ? readQuestions(v, ctx.direction ?? DIRECTION_REQUIRED) : undefined;
+  if (asks?.kind === "unreadable") errors.push(asks.reason);
+  if (errors.length > 0 || !text(v.summary, 1000)) return { ok: false, errors };
+  return {
+    ok: true,
+    value: {
+      summary: v.summary,
+      openQuestions: asks?.kind === "questions" ? asks.list : [],
+    },
+  };
 }
 
 // A planned file: repo-relative, normalized, under src/.
@@ -75,7 +177,61 @@ function plannedPathError(path: unknown): string | undefined {
   return undefined;
 }
 
-function validatePlan(v: Record<string, unknown>): Validated<Plan> {
+// `guards` and `edgeCases` of the plan, checked against the spec's rule ids. Problems are
+// returned, not thrown: the caller fails the stage on them, or only reports them.
+function directionProblems(
+  v: Record<string, unknown>,
+  ruleIds: readonly string[],
+): { guards?: Guard[]; edgeCases?: EdgeCases; problems: string[] } {
+  const problems: string[] = [];
+  let guards: Guard[] | undefined;
+  let edgeCases: EdgeCases | undefined;
+  const g = v.guards;
+  if (g === undefined) {
+    problems.push("guards: required, one { id, how } for each must-never-happen rule");
+  } else if (!Array.isArray(g) || g.length > 50) {
+    problems.push("guards: a list of { id, how }");
+  } else {
+    const list: Guard[] = [];
+    let ok = true;
+    for (const item of g) {
+      const r = typeof item === "object" && item !== null ? (item as Record<string, unknown>) : {};
+      if (typeof r.id !== "string" || !text(r.how, 1000)) {
+        problems.push("guards: every item needs an id and a non-empty how");
+        ok = false;
+      } else if (!ruleIds.includes(r.id)) {
+        problems.push(`guards: ${r.id} is not a rule of the spec`);
+        ok = false;
+      } else if (list.some((x) => x.id === r.id)) {
+        problems.push(`guards: ${r.id} appears twice`);
+        ok = false;
+      } else list.push({ id: r.id, how: r.how as string });
+    }
+    const missing = ruleIds.filter((id) => !list.some((x) => x.id === id));
+    if (missing.length > 0) {
+      problems.push(`guards: no guard for ${missing.join(", ")}`);
+      ok = false;
+    }
+    if (ok) guards = list;
+  }
+  const e = v.edgeCases;
+  if (e === undefined) {
+    problems.push(`edgeCases: required, an object with the keys ${EDGE_KEYS.join(", ")}`);
+  } else if (typeof e !== "object" || e === null || Array.isArray(e)) {
+    problems.push("edgeCases: an object");
+  } else {
+    const r = e as Record<string, unknown>;
+    const wrong = Object.keys(r).filter((k) => !(EDGE_KEYS as readonly string[]).includes(k));
+    const bad = EDGE_KEYS.filter((k) => !text(r[k], 1000));
+    if (wrong.length > 0) problems.push(`edgeCases: unknown key(s) ${wrong.join(", ")}`);
+    if (bad.length > 0) problems.push(`edgeCases: a non-empty string for ${bad.join(", ")}`);
+    if (wrong.length === 0 && bad.length === 0) edgeCases = r as EdgeCases;
+  }
+  return { guards, edgeCases, problems };
+}
+
+function validatePlan(v: Record<string, unknown>, ctx: ParseContext): Validated<Plan> {
+  const direction = ctx.direction ?? DIRECTION_REQUIRED;
   const errors: string[] = [];
   if (!text(v.approach, 4000)) errors.push("approach: a non-empty string");
   const files = v.files;
@@ -91,6 +247,15 @@ function validatePlan(v: Record<string, unknown>): Validated<Plan> {
   if (!Array.isArray(risks) || risks.length > MAX_RISKS || !risks.every((r) => text(r, 500))) {
     errors.push(`risks: a list of at most ${MAX_RISKS} non-empty strings`);
   }
+  const asks = readQuestions(v, direction);
+  if (asks.kind === "unreadable") errors.push(asks.reason);
+  // With the flag off these are checked only when the model gave them, and a problem is
+  // not an error (it was never asked for).
+  const extra =
+    direction || v.guards !== undefined || v.edgeCases !== undefined
+      ? directionProblems(v, ctx.ruleIds ?? [])
+      : undefined;
+  if (direction && extra) errors.push(...extra.problems);
   if (errors.length > 0) return { ok: false, errors: errors.slice(0, 5) };
   return {
     ok: true,
@@ -98,17 +263,24 @@ function validatePlan(v: Record<string, unknown>): Validated<Plan> {
       approach: v.approach as string,
       files: [...new Set(files as string[])],
       risks: risks as string[],
+      openQuestions: asks.kind === "questions" ? asks.list : [],
+      ...(extra?.guards ? { guards: extra.guards } : {}),
+      ...(extra?.edgeCases ? { edgeCases: extra.edgeCases } : {}),
     },
   };
 }
 
 // Parses the final message and checks it against the stage's shape.
-export function parseStageOutput(stage: StageName, message: string): Validated<StageOutput> {
+export function parseStageOutput(
+  stage: StageName,
+  message: string,
+  ctx: ParseContext = {},
+): Validated<StageOutput> {
   const parsed = parseFinalMessage(message);
   if (!parsed.ok) return { ok: false, errors: [parsed.error] };
-  if (stage === "architect") return validatePlan(parsed.value);
+  if (stage === "architect") return validatePlan(parsed.value, ctx);
   if (stage === "scope" || stage === "develop" || stage === "test" || stage === "document") {
-    return validateSummary(parsed.value);
+    return validateSummary(parsed.value, stage, ctx);
   }
   return { ok: false, errors: [`stage ${stage} has no model output`] };
 }

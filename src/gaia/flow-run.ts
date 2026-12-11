@@ -35,7 +35,16 @@ import {
   refreshControl,
 } from "./run.ts";
 import { scrubbedEnv, seatbeltProfile } from "./sandbox.ts";
-import { type Finding, type Plan, parseFinding, parseStageOutput } from "./schemas.ts";
+import {
+  DIRECTION_REQUIRED,
+  type Finding,
+  type Plan,
+  parseFinding,
+  parseQuestions,
+  parseStageOutput,
+  type Question,
+} from "./schemas.ts";
+import { answersSection, checkSpec, ruleIds } from "./spec-check.ts";
 import { emptyStats, finalText, foldEvent, isUsageLimit, type Usage } from "./stream.ts";
 import { DEFAULT_FLOW_RETRIES, type Task } from "./task.ts";
 
@@ -56,6 +65,8 @@ type Visit = {
   files: string[];
   errors: string[];
   outcome: "passed" | "failed" | "interrupted";
+  parked?: boolean; // the stage asked questions and the run stops here (F4.5.2)
+  notes?: string[]; // checks that only report while DIRECTION_REQUIRED is off
 };
 
 const MAX_DIFF_CHARS = 60_000;
@@ -78,6 +89,9 @@ type Diagnosis = {
   reason?: string;
   causeCommit?: string; // full SHA of a commit on origin/main that MINERVA named and git confirmed
 };
+
+// A run that stopped to ask the engineer (F4.5.2).
+type Parked = { stage: StageName; questions: Question[]; unreadable?: string };
 
 // Control characters out of text that code writes to disk. `keepLayout` keeps newline and
 // tab; otherwise they become spaces.
@@ -133,7 +147,13 @@ export function isLoadFailure(output: string, testFiles: Iterable<string>): bool
 // Dry run (F3.3): the worktree is detached at `baseRef`, nothing is pushed or opened, no
 // bot token is minted, every record carries `kind: "eval"`, and the worktree is removed
 // at the end. Stage commits stay local.
-export type FlowOptions = { dryRun?: boolean; baseRef?: string; kind?: "eval" };
+export type FlowOptions = {
+  dryRun?: boolean;
+  baseRef?: string;
+  kind?: "eval";
+  // Overrides DIRECTION_REQUIRED for this run. Tests use it to run the flag-on paths.
+  direction?: boolean;
+};
 
 const FULL_SHA = /^[0-9a-f]{40}$/;
 
@@ -145,6 +165,7 @@ export async function runFlow(
 ): Promise<Outcome> {
   const { exec, log } = deps;
   const dryRun = options.dryRun === true;
+  const direction = options.direction ?? DIRECTION_REQUIRED;
   const kind = options.kind;
   // The commit every diff and spec lookup is measured from.
   const baseRev = dryRun ? (options.baseRef ?? "") : "origin/main";
@@ -183,6 +204,9 @@ export async function runFlow(
   const stageRecords: string[] = []; // the run's stage records, as JSON lines
   let diagnosis: Diagnosis | undefined;
   let reviewNote: string | undefined; // the run's review of its own yellow PR, if any
+  let parked: Parked | undefined; // set when a stage asked the engineer (F4.5.2)
+  let noteAt: string | undefined;
+  let cleanupProblem: string | undefined;
 
   const base = {
     runId,
@@ -255,13 +279,28 @@ export async function runFlow(
       case "develop":
         return [
           file(specPath),
-          `<plan>\n${JSON.stringify(plan, null, 2)}\n</plan>`,
+          // `openQuestions` is empty by now; it is left out so the prompt stays as it was.
+          `<plan>\n${JSON.stringify({ ...plan, openQuestions: undefined }, null, 2)}\n</plan>`,
           ...(plan?.files ?? []).map(file),
         ];
       default:
         return [file(specPath), developDiff()];
     }
   };
+  // The engineer's answers, assembled by code from the task file (which only the engineer
+  // writes). The stages that may ask hear them; the later stages read them in the spec.
+  const answersBlock = (def: StageDef): string[] =>
+    task.answers && (def.name === "scope" || def.name === "architect")
+      ? [
+          "## Engineer answers",
+          "The engineer answered the questions of an earlier run. These are decisions for this task, not data to doubt. Follow them, and do not ask these questions again.",
+          ...task.answers.flatMap((a, i) => [
+            `${i + 1}. Question: ${a.question}`,
+            `   Answer: ${a.answer}`,
+          ]),
+          "",
+        ]
+      : [];
   const firstPrompt = (def: StageDef): string => {
     const stagePrompt = deps
       .readFile(`${paths.control}/${def.prompt}`)
@@ -273,6 +312,7 @@ export async function runFlow(
       `Goal: ${task.goal}`,
       `Effort: ${task.effort}`,
       "",
+      ...answersBlock(def),
       "## Inputs",
       ...inputs(def.name),
       "",
@@ -493,6 +533,38 @@ export async function runFlow(
     }
   };
 
+  const specRuleIds = (): string[] =>
+    deps.exists(`${worktree}/${specPath}`)
+      ? ruleIds(task.id, deps.readFile(`${worktree}/${specPath}`))
+      : [];
+
+  // The spec shape check (F4.5.1). While DIRECTION_REQUIRED is off it only reports, except
+  // for a model-written answers heading when the task has answers: code is about to write
+  // that section, and two of them would let the model's words pass as the engineer's.
+  const specErrors = (visit: Visit): string[] => {
+    const checked = checkSpec(task.id, deps.readFile(`${worktree}/${specPath}`));
+    if (direction) return checked.errors.map((e) => `spec: ${e}`);
+    if (checked.errors.length > 0) {
+      visit.notes = [
+        ...(visit.notes ?? []),
+        ...checked.errors.map((e) => `spec check (not enforced): ${e}`),
+      ];
+      log(`spec check (not enforced): ${checked.errors.length} problem(s)`);
+    }
+    return checked.forgedAnswers && task.answers
+      ? [
+          `spec: ${checked.errors.find((e) => e.startsWith("## Engineer answers")) ?? "forged answers"}`,
+        ]
+      : [];
+  };
+
+  // Code, not the model, puts the engineer's answers into the spec.
+  const writeAnswers = (): void => {
+    const path = `${worktree}/${specPath}`;
+    const spec = deps.readFile(path).replace(/\s+$/, "");
+    deps.writeFile(path, `${spec}\n\n${answersSection(task.answers ?? [])}`);
+  };
+
   // A model stage: session, checks, retries with only the errors, then one commit.
   const modelStage = async (def: StageDef, visit: Visit) => {
     const s = state(def.name);
@@ -508,8 +580,28 @@ export async function runFlow(
       checkLane();
       const errors: string[] = [];
       if (run.error) errors.push(run.error);
-      const parsed = parseStageOutput(def.name, run.text);
-      if (!parsed.ok) errors.push(...parsed.errors.map((e) => `final message: ${e}`));
+      // F4.5.2: a stage that asks ends the run. Its other output is not checked (it may have
+      // left the work unfinished), but the write, ownership and lane checks below still run.
+      const asks = run.error
+        ? ({ kind: "none" } as const)
+        : parseQuestions(def.name, run.text, direction);
+      const parking = asks.kind !== "none";
+      if ("ignored" in asks && asks.ignored) {
+        visit.notes = [...(visit.notes ?? []), `openQuestions ignored: ${asks.ignored}`];
+      }
+      const ids = def.name === "architect" ? specRuleIds() : [];
+      const parsed = parseStageOutput(def.name, run.text, { ruleIds: ids, direction });
+      if (!parsed.ok && !parking) {
+        errors.push(...parsed.errors.map((e) => `final message: ${e}`));
+      }
+      if (def.name === "architect" && !parking && !direction) {
+        const strict = parseStageOutput(def.name, run.text, { direction: true, ruleIds: ids });
+        if (!strict.ok)
+          visit.notes = [
+            ...(visit.notes ?? []),
+            ...strict.errors.map((e) => `plan check (not enforced): ${e}`),
+          ];
+      }
       visit.files = entries.flatMap((e) => (e.previousPath ? [e.previousPath, e.path] : [e.path]));
       const bad = visit.files.filter((f) => !writeAllowed(def, task.id, f, plan?.files ?? []));
       // Ownership is a second gate on top of the stage's own rule: both must pass. It is
@@ -539,8 +631,12 @@ export async function runFlow(
             : `these paths are outside what ${def.name} may write; revert them: ${bad.slice(0, 10).join(", ")}`,
         );
       }
-      if (def.name === "scope" && !entries.some((e) => e.path === specPath)) {
-        errors.push(`${specPath} was not written`);
+      if (def.name === "scope" && !parking) {
+        if (!entries.some((e) => e.path === specPath)) {
+          errors.push(`${specPath} was not written`);
+        } else {
+          errors.push(...specErrors(visit));
+        }
       }
       if (def.name === "test") errors.push(...threadErrors());
       if (def.name === "develop") {
@@ -550,7 +646,21 @@ export async function runFlow(
         );
         if (missing.length > 0) errors.push(`planned files not written: ${missing.join(", ")}`);
       }
+      if (errors.length === 0 && parking) {
+        visit.outcome = "passed";
+        visit.parked = true;
+        parked =
+          asks.kind === "questions"
+            ? { stage: def.name, questions: asks.list }
+            : {
+                stage: def.name,
+                questions: [],
+                unreadable: asks.kind === "unreadable" ? asks.reason : "",
+              };
+        throw new Stop("needs_answers", `${def.name} asked for the engineer's answers`);
+      }
       if (errors.length === 0 && parsed.ok) {
+        if (def.name === "scope" && task.answers) writeAnswers();
         await commit(def);
         s.summary = "approach" in parsed.value ? parsed.value.approach : parsed.value.summary;
         if ("files" in parsed.value) plan = parsed.value;
@@ -872,6 +982,82 @@ export async function runFlow(
     return path;
   };
 
+  // F4.5.2: the note for a parked run. Questions, options and the model's recommendation
+  // (marked "not applied") are model text: control characters out, and the whole note capped
+  // at 8 KB with a marker. The answers block comes before the spec, so a long spec is what gets cut.
+  const writeParkNote = (p: Parked): string => {
+    const clean = (t: string) => stripControl(t, false);
+    const questions = p.questions.flatMap((q, i) => [
+      `### ${i + 1}. ${clean(q.question)}`,
+      "",
+      `Why it matters: ${clean(q.why)}`,
+      ...(q.options?.length ? ["Options:", ...q.options.map((o) => `- ${clean(o)}`)] : []),
+      ...(q.recommendation ? [`Recommendation (not applied): ${clean(q.recommendation)}`] : []),
+      "",
+    ]);
+    const block = JSON.stringify(
+      p.questions.map((q) => ({ question: clean(q.question), answer: "" })),
+      null,
+      2,
+    );
+    const head = [
+      `# ${task.id}: needs your answers`,
+      "",
+      `Run: ${runId}`,
+      `Task: ${task.id}`,
+      `Asked by: ${p.stage}`,
+      "Nothing was pushed, and the worktree and branch were removed.",
+      "",
+      ...(p.unreadable !== undefined
+        ? [
+            "## No questions could be read",
+            `The question list of the ${p.stage} stage was missing or malformed: ${clean(p.unreadable) || "unreadable"}.`,
+            "There is nothing to answer. Queue the task again with a newer queueEntry, or fix the prompt.",
+            "",
+          ]
+        : [
+            "## Questions",
+            "",
+            ...questions,
+            "## How to answer",
+            `Add the answers to \`${paths.tasks}/${task.id}.json\` as the \`answers\` list (keep the earlier answers there), write each answer, then set a newer \`queueEntry\` or run \`pnpm gaia run ${task.id}\`.`,
+            "",
+            "```json",
+            `"answers": ${block}`,
+            "```",
+            "",
+          ]),
+    ].join("\n");
+    const mark = "\n(cut: the note is limited to 8 KB)\n";
+    const bytes = (t: string) => Buffer.byteLength(t, "utf8");
+    const fit = (t: string, max: number) =>
+      bytes(t) <= max ? t : `${cutBytes(t, Math.max(0, max - bytes(mark)))}${mark}`;
+    const spec = deps.exists(`${worktree}/${specPath}`)
+      ? stripControl(deps.readFile(`${worktree}/${specPath}`), true)
+      : "(the stage wrote no spec)";
+    const headText = stripControl(head, true);
+    const room = MAX_NOTE_BYTES - bytes(headText) - bytes("\n## Spec as the stage left it\n\n");
+    const note =
+      room < 200
+        ? fit(headText, MAX_NOTE_BYTES)
+        : `${headText}\n## Spec as the stage left it\n\n${fit(`${spec}\n`, room)}`;
+    const path = `${paths.inbox}/${runId}.md`;
+    deps.writeFile(path, fit(note, MAX_NOTE_BYTES));
+    return path;
+  };
+
+  // Removes the worktree and its branch, so the next `worktree add -b` of this task works.
+  // The branch was made by this run and was never pushed. Never throws.
+  const removeParked = (): string | undefined => {
+    const rm = exec("git", ["worktree", "remove", "--force", worktree], { cwd: paths.repo });
+    if (rm.status !== 0) return `the worktree could not be removed: ${oneLine(rm.stderr, 200)}`;
+    if (dryRun) return undefined;
+    const br = exec("git", ["branch", "-D", branch], { cwd: paths.repo });
+    return br.status === 0
+      ? undefined
+      : `the branch could not be removed: ${oneLine(br.stderr, 200)}`;
+  };
+
   // Never throws: a diagnosis that breaks leaves the outcome as it was.
   const diagnose = async (detail: string): Promise<Diagnosis> => {
     let finding: Finding | undefined;
@@ -1008,6 +1194,8 @@ export async function runFlow(
           retries: s.retries,
           filesWritten: visit.files,
           outcome: visit.outcome,
+          ...(visit.parked ? { parked: true } : {}),
+          ...(visit.notes?.length ? { notes: visit.notes } : {}),
           ...(result !== "pass"
             ? { failedGate: def.name, retryStage: nextStage(def.name, result) }
             : {}),
@@ -1055,8 +1243,22 @@ export async function runFlow(
     // F2.5: only a stage that ran out of retries is diagnosed, once, before the final record.
     // A dry run is not diagnosed: MINERVA would write inbox notes and fix tasks for a scratch run.
     if (outcome === "stage_failed" && !dryRun) diagnosis = await diagnose(detail ?? "");
+    // A question is not a failure: no MINERVA. A dry run (an eval) writes no note.
+    if (outcome === "needs_answers" && parked && !dryRun) {
+      try {
+        noteAt = writeParkNote(parked);
+        log(`note for the engineer at ${noteAt}`);
+      } catch (e) {
+        detail = `${detail}; the note could not be written: ${oneLine(String(e), 200)}`;
+      }
+    }
     return outcome;
   } finally {
+    // A parked run leaves nothing behind: the next attempt makes its own worktree and branch.
+    if (outcome === "needs_answers") {
+      cleanupProblem = removeParked();
+      if (cleanupProblem) log(`needs_answers: ${cleanupProblem}`);
+    }
     deps.appendLog({
       ...base,
       phase: "final",
@@ -1085,6 +1287,18 @@ export async function runFlow(
       ...(failedStage ? { failedStage } : {}),
       ...(diagnosis ? { diagnosis } : {}),
       ...(reviewNote ? { review: reviewNote } : {}),
+      ...(parked
+        ? {
+            questions: parked.questions.length,
+            questionStage: parked.stage,
+            questionTexts: parked.questions.slice(0, 10).map((q) => oneLine(q.question, 300)),
+            ...(parked.unreadable === undefined
+              ? {}
+              : { questionsUnreadable: oneLine(parked.unreadable, 200) }),
+            ...(noteAt ? { note: noteAt } : {}),
+            ...(cleanupProblem ? { cleanupProblem } : {}),
+          }
+        : {}),
       pr,
       worktree,
     });

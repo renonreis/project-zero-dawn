@@ -1,6 +1,7 @@
 // The night loop (F3.4). It repeats: tick, start one ready task, wait for it. It stops at
 // the first of: a usage limit, the time cap, the run cap, the token cap, N runs in a row
-// that end in neither `pr_opened` nor `no_changes`, or no ready task left. It holds the
+// that end in neither `pr_opened` nor `no_changes` (a parked `needs_answers` run does not
+// count either way), or no ready task left. It holds the
 // queue lock for the whole loop, so the 5-minute tick finds the lock taken and leaves.
 // When the tasks are done (and the safe rebase of the last pass is behind it), it reviews
 // and evaluates the open bot PRs that need it, under the same caps. Only the night loop
@@ -45,6 +46,7 @@ export type NightResult = {
   outputTokens: number;
 };
 
+// `needs_answers` is in neither set: see the loop.
 const GOOD = new Set(["pr_opened", "no_changes"]);
 
 export async function night(deps: NightDeps, config: NightConfig): Promise<NightResult> {
@@ -109,7 +111,8 @@ export async function night(deps: NightDeps, config: NightConfig): Promise<Night
       });
       tokens += final.outputTokens;
       if (outcome === "usage_limit") return "usage_limit";
-      failures = GOOD.has(outcome) ? 0 : failures + 1;
+      // A parked run is a question, not a failure: it neither resets nor adds to the count.
+      if (outcome !== "needs_answers") failures = GOOD.has(outcome) ? 0 : failures + 1;
       if (failures >= config.maxConsecutiveFailures) return "consecutive_failures";
     }
   };

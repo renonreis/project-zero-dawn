@@ -1,5 +1,6 @@
 // The acceptance-criteria thread (F2.3): a spec lists criteria with stable ids, and every
-// id must be named in the title of a real test. Pure functions; GAIA runs them after the
+// id must be named in the title of a real test. The must-never-happen rules of slice 4.5
+// (`MN-<id>-<n>`) go through the same thread, with the same rules. Pure functions; GAIA runs them after the
 // test stage and SOBECK runs them on the PR. The files are only read as text, never run.
 
 import { compileGlob } from "./glob.ts";
@@ -16,13 +17,23 @@ const escapeRegex = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g
 // error, so a typo never hides a criterion. Fenced code blocks are skipped. A line for
 // another spec's id is not this spec's business.
 export function parseSpec(id: string, text: string): ParsedSpec {
+  return parseIds("AC", "criterion", id, text);
+}
+
+// The must-never-happen rules of the spec, in the form `- **MN-<id>-<n>**: <text>`. The
+// same parser as the criteria: `criteria` holds the rules.
+export function parseRules(id: string, text: string): ParsedSpec {
+  return parseIds("MN", "rule", id, text);
+}
+
+function parseIds(prefix: "AC" | "MN", noun: string, id: string, text: string): ParsedSpec {
   const out: ParsedSpec = { criteria: [], ids: [], errors: [] };
   if (!ID_SHAPE.test(id)) {
     out.errors.push(`spec id "${id}" is not a valid id`);
     return out;
   }
-  const exact = new RegExp(`^- \\*\\*AC-${escapeRegex(id)}-([1-9][0-9]*)\\*\\*: (\\S.*)$`);
-  const carries = new RegExp(`^\\s*[-*+]\\s+\\*\\*AC-${escapeRegex(id)}-`);
+  const exact = new RegExp(`^- \\*\\*${prefix}-${escapeRegex(id)}-([1-9][0-9]*)\\*\\*: (\\S.*)$`);
+  const carries = new RegExp(`^\\s*[-*+]\\s+\\*\\*${prefix}-${escapeRegex(id)}-`);
   const seen = new Set<string>();
   let fence: string | undefined;
   const lines = text.split(/\r?\n/);
@@ -38,13 +49,13 @@ export function parseSpec(id: string, text: string): ParsedSpec {
     const match = exact.exec(line.trimEnd());
     if (!match) {
       out.errors.push(
-        `line ${i + 1}: malformed criterion; write "- **AC-${id}-<n>**: <text>" with n a positive integer`,
+        `line ${i + 1}: malformed ${noun}; write "- **${prefix}-${id}-<n>**: <text>" with n a positive integer`,
       );
       continue;
     }
-    const critId = `AC-${id}-${match[1]}`;
+    const critId = `${prefix}-${id}-${match[1]}`;
     if (seen.has(critId)) {
-      out.errors.push(`line ${i + 1}: duplicate criterion ${critId}`);
+      out.errors.push(`line ${i + 1}: duplicate ${noun} ${critId}`);
       continue;
     }
     seen.add(critId);
@@ -205,17 +216,21 @@ export function titlesOf(source: string): string[] {
 
 // The criterion ids of spec `id` that some test title names. The id must not follow a
 // word character, and must not be followed by another digit (`AC-x-1` is not `AC-x-12`).
-export function coveredIds(id: string, files: SourceFile[]): Set<string> {
+export function coveredIds(
+  id: string,
+  files: SourceFile[],
+  prefix: "AC" | "MN" = "AC",
+): Set<string> {
   const found = new Set<string>();
   if (!ID_SHAPE.test(id)) return found;
   const pattern = new RegExp(
-    `(?<![A-Za-z0-9_])AC-${escapeRegex(id)}-([1-9][0-9]*)(?![0-9${HOLE}])`,
+    `(?<![A-Za-z0-9_])${prefix}-${escapeRegex(id)}-([1-9][0-9]*)(?![0-9${HOLE}])`,
     "g",
   );
   for (const file of files) {
     if (!isTestFile(file.path)) continue;
     for (const title of titlesOf(file.text)) {
-      for (const m of title.matchAll(pattern)) found.add(`AC-${id}-${m[1]}`);
+      for (const m of title.matchAll(pattern)) found.add(`${prefix}-${id}-${m[1]}`);
     }
   }
   return found;
@@ -242,20 +257,28 @@ export function checkThread(input: ThreadInput): ThreadResult {
     return out;
   }
   const head = parseSpec(input.id, input.specHead);
+  const rules = parseRules(input.id, input.specHead);
   out.errors.push(...head.errors.map((e) => `spec: ${e}`));
+  out.errors.push(...rules.errors.map((e) => `spec: ${e}`));
   if (head.criteria.length === 0) {
     out.errors.push(`docs/specs/${input.id}.md has no acceptance criteria`);
   }
   if (input.specBase !== undefined) {
-    const now = new Map(head.criteria.map((c) => [c.id, c.text]));
-    for (const c of parseSpec(input.id, input.specBase).criteria) {
-      const text = now.get(c.id);
-      if (text === undefined) {
-        out.removed.push(c.id);
-        out.errors.push(`${c.id} was removed or renumbered; criterion ids are stable`);
-      } else if (norm(text) !== norm(c.text)) {
-        out.removed.push(c.id);
-        out.errors.push(`${c.id} now carries a different text; criterion ids are stable`);
+    // Ids are stable for criteria and for must-never-happen rules alike.
+    for (const [parse, word] of [
+      [parseSpec, "criterion"],
+      [parseRules, "rule"],
+    ] as const) {
+      const now = new Map(parse(input.id, input.specHead).criteria.map((c) => [c.id, c.text]));
+      for (const c of parse(input.id, input.specBase).criteria) {
+        const text = now.get(c.id);
+        if (text === undefined) {
+          out.removed.push(c.id);
+          out.errors.push(`${c.id} was removed or renumbered; ${word} ids are stable`);
+        } else if (norm(text) !== norm(c.text)) {
+          out.removed.push(c.id);
+          out.errors.push(`${c.id} now carries a different text; ${word} ids are stable`);
+        }
       }
     }
   }
@@ -264,6 +287,14 @@ export function checkThread(input: ThreadInput): ThreadResult {
   if (out.missing.length > 0) {
     out.errors.push(
       `criteria with no covering test: ${list(out.missing)}. Name each id in the title of a test(), it() or describe() call in a test/**/*.test.ts file, without skip, todo or only.`,
+    );
+  }
+  const coveredRules = coveredIds(input.id, input.testFiles, "MN");
+  const missingRules = rules.ids.filter((id) => !coveredRules.has(id));
+  out.missing.push(...missingRules);
+  if (missingRules.length > 0) {
+    out.errors.push(
+      `must-never-happen rules with no covering test: ${list(missingRules)}. Name each id in the title of a test(), it() or describe() call in a test/**/*.test.ts file, without skip, todo or only.`,
     );
   }
   out.ok = out.errors.length === 0;
