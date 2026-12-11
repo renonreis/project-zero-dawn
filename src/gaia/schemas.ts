@@ -7,8 +7,8 @@ import { EDGE_KEYS } from "./spec-check.ts";
 
 // F4.5.1 and F4.5.2. While this is false, a stage that gives no `openQuestions` has none, and
 // the spec and plan checks of F4.5.1 only report (see `spec-check.ts` and `validatePlan`).
-// A non-empty question list parks the run either way. The prompt PR turns it on.
-export const DIRECTION_REQUIRED: boolean = false;
+// A non-empty question list parks the run either way. On since the prompt PR of slice 4.5.
+export const DIRECTION_REQUIRED: boolean = true;
 
 export type Question = {
   question: string;
