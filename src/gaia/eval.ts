@@ -53,7 +53,9 @@ export type EvalTask = { task: Task; pin: string };
 export type Measure = { passed: boolean; retries: number; outputTokens: number };
 export type Baseline = { version: 1; evals: Record<string, Measure> };
 export type EvalResult = Measure & { id: string; outcome: string };
-export type Verdict = "ok" | "regression" | "no-baseline";
+// `no-result`: the run stopped on the usage limit, so it measured the quota and not the
+// prompts. It is not a regression, and it is not a pass either: the suite still fails.
+export type Verdict = "ok" | "regression" | "no-baseline" | "no-result";
 export type Comparison = { id: string; verdict: Verdict; reasons: string[]; result: EvalResult };
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -112,7 +114,8 @@ export function parseBaseline(
   }
 }
 
-// Compares one result with its baseline entry. No entry fails closed as `no-baseline`.
+// Compares one result with its baseline entry. No entry fails closed as `no-baseline`. A run
+// that stopped on the usage limit is `no-result`, with or without an entry.
 export function compareEval(base: Measure | undefined, result: EvalResult): Comparison {
   const make = (verdict: Verdict, reasons: string[]): Comparison => ({
     id: result.id,
@@ -120,6 +123,9 @@ export function compareEval(base: Measure | undefined, result: EvalResult): Comp
     reasons,
     result,
   });
+  if (result.outcome === "usage_limit") {
+    return make("no-result", ["stopped on the usage limit; run it again after the back-off"]);
+  }
   if (base === undefined) return make("no-baseline", ["no baseline entry"]);
   const reasons: string[] = [];
   if (base.passed && !result.passed) reasons.push("passed in the baseline, fails now");
@@ -136,7 +142,8 @@ export function compareEval(base: Measure | undefined, result: EvalResult): Comp
   return make(reasons.length > 0 ? "regression" : "ok", reasons);
 }
 
-// The status of the whole suite: success only with no regression and no `no-baseline`.
+// The status of the whole suite: success only when every eval is `ok`. A regression, a
+// `no-baseline` and a `no-result` all fail it.
 export function suiteState(comparisons: readonly Comparison[]): "success" | "failure" {
   return comparisons.length > 0 && comparisons.every((c) => c.verdict === "ok")
     ? "success"
@@ -148,7 +155,9 @@ export function describe(comparisons: readonly Comparison[], note = ""): string 
   const text =
     count("ok") === comparisons.length && comparisons.length > 0
       ? `eval: ${comparisons.length} of ${comparisons.length} ok, no regression${note}`
-      : `eval: ${count("regression")} regression, ${count("no-baseline")} no-baseline, ${count("ok")} ok${note}`;
+      : `eval: ${count("regression")} regression, ${count("no-baseline")} no-baseline, ${
+          count("no-result") > 0 ? `${count("no-result")} no-result (usage limit), ` : ""
+        }${count("ok")} ok${note}`;
   return text.length > MAX_DESCRIPTION ? `${text.slice(0, MAX_DESCRIPTION - 1)}…` : text;
 }
 
