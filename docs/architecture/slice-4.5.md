@@ -210,3 +210,27 @@ Each PR of this slice adds its behaviour choices here, under its PR number, when
 - `parseReview` makes `line` a required positive integer. A finding without one makes the review invalid. The review comment shows `file:line`.
 - The review prompt adds "evidence or silence" (name and quote the file and line; a doubt not confirmed is not a finding) and "leave the tooling's work to the tooling" (no format, style, lint or type findings, and no finding that only asks for tests).
 - Its eval ran both suites, because the PR also changed `src/gaia/schemas.ts`. The 3 flow evals passed. Opus found 9 of 10, sonnet 7 of 10 (r12 newly found and confirmed by a rerun; r04 found once and not confirmed), and neither had a false block. The `line` rule itself is runner code, so that eval did not exercise it.
+
+**#76, review baseline after #74.** Opus found 9 of 10 with 1 of 7 false blocks (r09). Sonnet found 8 of 10 with 0 of 7. The r09 block was a real bug in `main` (a token cap reported as wall time), fixed in #77.
+
+**#78, F4.5.1 and F4.5.2 code (flag off).**
+
+- The `MN-` thread check is not behind the flag, in GAIA and SOBECK. A spec with no rules behaves as before.
+- With the flag off, spec-check errors and plan gaps are only noted, except a model-written `## Engineer answers` heading on a task with `answers`, which fails the stage. A malformed `openQuestions` list is ignored and noted. Only a valid non-empty list parks.
+- Write, ownership and lane checks run before a park. A failure gets the usual retry.
+- The branch is removed with `git branch -D` after the worktree. A failure there is recorded as `cleanupProblem` and does not change the outcome.
+- A dry run parks and removes its worktree, but writes no note.
+- `answers` items with extra keys, and `answers` on a non-`feature` task, are invalid. The note is capped at 8 KB, and the spec is what gets cut.
+- The final record adds `questions`, `questionStage`, `questionTexts`, `note` and `cleanupProblem`.
+
+**#79, prompts and `DIRECTION_REQUIRED` on.** `scope.md` and `architect.md` ask for the new spec and plan and for `openQuestions`. `test.md` names the `MN-` ids too, because the first eval showed a test-stage retry in every case without it. Flow output tokens rose by 26% to 90%. The engineer accepted it, and #80 refreshed the flow baseline.
+
+**#81, F4.5.3 choices.**
+
+- With the flag on, a missing `choices` list gets the usual stage retry, never a park. A malformed list is refused whole, and a text over 300 characters is refused, not cut.
+- Choices add up across `develop` visits, duplicates are dropped, and only the first 30 are kept. Only `develop` and `test` count, and only the message that passes the stage's checks.
+- Texts go through `oneLine` and are printed as inline code, so a choice cannot start a body line.
+- The metric is a separate table. It shows `n/a` for a lane with no covered PR. Parked runs are counted by the task's lane.
+
+**#82, the proof task.** See [the exit report](../pilot/slice-4.5-exit.md).
+
