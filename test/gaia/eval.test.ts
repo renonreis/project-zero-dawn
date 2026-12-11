@@ -177,7 +177,7 @@ const postBody = (f: ReturnType<typeof fake>, i = 0) =>
 test("eval files: every file in evals/ is a valid pinned flow task, and the baseline parses", () => {
   const dir = new URL("../../evals/", import.meta.url);
   const files = readdirSync(dir).filter((n) => n.endsWith(".json") && n !== "baseline.json");
-  assert.equal(files.length, 3);
+  assert.equal(files.length, 7);
   const ids = new Set<string>();
   for (const name of files) {
     const parsed = parseEvalTask(readFileSync(new URL(name, dir), "utf8"));
@@ -192,13 +192,14 @@ test("eval files: every file in evals/ is a valid pinned flow task, and the base
     assert.ok(task.doneWhen.some((d) => /^test -f src\/evals-sandbox\/[\w.-]+\.ts$/.test(d.run)));
     ids.add(task.id);
   }
-  assert.equal(ids.size, 3);
-  // The baseline is either still empty or names exactly the evals in the folder.
+  assert.equal(ids.size, 7);
+  // The baseline names only evals in the folder. A new eval has no entry until the next
+  // baseline PR; until then `compareEval` gives it `no-baseline`, which fails closed.
   const base = parseBaseline(readFileSync(new URL("baseline.json", dir), "utf8"));
   assert.ok(base.ok);
   if (base.ok) {
-    const keys = Object.keys(base.value.evals).sort();
-    assert.ok(keys.length === 0 || keys.join() === [...ids].sort().join(), keys.join());
+    const stale = Object.keys(base.value.evals).filter((id) => !ids.has(id));
+    assert.deepEqual(stale, []);
   }
 });
 
