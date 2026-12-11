@@ -1,6 +1,6 @@
 # GAIA runbook
 
-GAIA v0 runs one task from spec to PR. Only the engineer writes task files and starts runs. There are no night loops before slice 3 (A4).
+GAIA v0 runs one task from spec to PR. Only the engineer writes task files and starts a run by hand. The night loop starts queued tasks on its own, within its caps (A4); see the [night runbook](night.md).
 
 ## Write a task file
 
