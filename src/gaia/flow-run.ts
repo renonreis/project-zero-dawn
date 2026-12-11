@@ -1174,7 +1174,14 @@ export async function runFlow(
       startedAt: started.toISOString(),
       controlSha,
     });
-    createWorktree(paths, deps, branch, worktree, dryRun ? options.baseRef : undefined);
+    const moved = createWorktree(
+      paths,
+      deps,
+      branch,
+      worktree,
+      dryRun ? options.baseRef : undefined,
+    );
+    if (moved) log(`an earlier run's branch ${branch} was renamed to ${moved}`);
 
     let stage: StageName | "done" = "scope";
     while (stage !== "done") {
