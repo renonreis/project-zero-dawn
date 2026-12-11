@@ -38,6 +38,7 @@ Put one JSON file at `~/.zero-dawn/tasks/<task-id>.json`. It lives outside the r
 | `doneWhen` | yes | A non-empty list of `{ "label", "run" }`. Both must be non-empty. Each `run` is a shell command. |
 | `context` | no | Repo-relative file paths, read from the worktree and put in the prompt. No absolute paths and no `..`. Default: none. |
 | `caps` | no | See below. Any key you leave out takes its default. |
+| `answers` | no | `feature` flow only. 1 to 10 of `{ "question", "answer" }`, both non-empty, nothing else. Your answers to the questions of a parked run (`needs_answers`). The run copies them into the spec and tells `scope` and `architect`. They stay valid for later runs of the task. |
 
 ### Caps
 
@@ -122,9 +123,10 @@ After the level reaches 3, a yellow PR clears alone only when every required `re
 | `cap_reached` | A cap was hit: wall time, output tokens or turns (the detail says which). The model was stopped. | Narrow the goal, or raise the cap within its limit. |
 | `usage_limit` | The model reported a usage limit, or a back-off was already active. GAIA wrote a back-off. | Wait, or clear the back-off (below). |
 | `no_changes` | The model finished with an empty diff against `origin/main`. | Check that the goal asks for a change and that `context` points at the right files. |
+| `needs_answers` | A `scope` or `architect` stage asked a question, so the run stopped before any push (F4.5.2). The worktree and branch are removed. The note `~/.zero-dawn/inbox/<run-id>.md` has the questions, their options, the model's recommendation (not applied), the spec so far and an `answers` block to paste. | Write the answers into the task file's `answers`, then set a newer `queueEntry` or run `pnpm gaia run <id>`. The run starts again from `scope`. The night loop does not count it as a failure. |
 | `error` | Something failed in GAIA itself (git, `pnpm install`, a push, `gh pr create`, an unreadable `context` file). The detail has the message. | Read the detail in the log, fix the cause, run again. |
 
-Worktrees are removed only after `pr_opened`. For every other outcome the worktree stays so you can inspect it. Its path is in the final log record.
+Worktrees are removed after `pr_opened` and `needs_answers`. For every other outcome the worktree stays so you can inspect it. Its path is in the final log record.
 
 ## Logs
 
