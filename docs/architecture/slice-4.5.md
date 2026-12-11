@@ -169,6 +169,7 @@ The draft listed these as open questions, and under A12 it stopped until the eng
 4. **Regression tolerance:** recall may drop by at most one fixture, and false blocks may not rise. One run, no second try.
 5. **Parked runs in the night loop:** they neither reset nor add to the consecutive-failure count.
 6. **Flow evals that ask questions:** `needs_answers` counts as not passed.
+7. **Harder fixtures:** 4 harder bug fixtures and 3 harder clean fixtures are added to the 10, before the review-prompt PR.
 
 ## Found while designing
 
@@ -177,3 +178,15 @@ The draft listed these as open questions, and under A12 it stopped until the eng
 ## As built
 
 Each PR of this slice adds its behaviour choices here, under its PR number, when it merges.
+
+**#68, review eval runner.**
+
+- `eval run --pr` and `--suite` do not go together, and `--update-baseline` needs one suite (not `all`).
+- A fixture is broken, and the whole run fails, when its patch touches a hidden path or holds a symlink, when its diff is empty, when the expected file is deleted, or when the expected lines are past the end of the file.
+- A baseline that is missing, or made for another set of fixtures, is `no-baseline`. A baseline file that exists but does not parse fails the run.
+- A usage limit ends the run with no result, and the `eval` status is `failure`.
+- A change to a non-review key of `routing.json` also runs the flow suite. A `routing.json` that cannot be parsed on either side runs both suites. A policy that cannot be read counts as touching the gate.
+- A finding without a `line` never counts as found (until `line` is required).
+- The status description joins the suites' texts and is cut at 140 characters, so a verdict may fall past the cut. The report file has all of it.
+
+**#69, baseline.** Both reviewers found 6 of 6 and had 0 of 4 false blocks (20 sessions, 28,169 output tokens). The fixtures were too easy to show improvement, so 7 harder ones were added before PR 3 (engineer decision, 2026-12-10).
