@@ -1,0 +1,112 @@
+diff --git a/docs/architecture/slice-1.md b/docs/architecture/slice-1.md
+index b4de240..985136d 100644
+--- a/docs/architecture/slice-1.md
++++ b/docs/architecture/slice-1.md
+@@ -94,7 +94,7 @@ The job's `GITHUB_TOKEN` has `contents: write` (needed to enable auto-merge), `p
+ 
+ ### The `sobeck` check
+ 
+-SOBECK keeps exactly one check run named `sobeck` per head SHA, through the Checks API. It creates the run on the first evaluation and updates it by id on every re-check. The required check is this run, not the job. A held PR gets the conclusion `action_required`, which still blocks a required check but reads as "waiting for the engineer". A gate error gets `failure`, so a crash fails closed. **Confirmed live (2026-12-09, PRs #7 to #11):** GitHub resolves the required check from this single updated run. On #8, an approval moved it from held to "red: cleared" in place, and the PR became mergeable.
++SOBECK posts a **new** check run named `sobeck` on every evaluation, through the Checks API, and GitHub reads the latest one. (Until 2026-12-10 it updated one run by id. That broke when `checks` ran again on the same commit: GitHub started a new check suite and ignored the run left in the old one, so the required `sobeck` check went missing and PR #29 stayed blocked.) The required check is this run, not the job. A held PR gets the conclusion `action_required`, which still blocks a required check but reads as "waiting for the engineer". A gate error gets `failure`, so a crash fails closed. **Confirmed live (2026-12-09, PRs #7 to #11):** GitHub resolves the required check from this single updated run. On #8, an approval moved it from held to "red: cleared" in place, and the PR became mergeable.
+ 
+ ### Verdict
+ 
+@@ -124,7 +124,7 @@ A Sonnet review of SOBECK found two blocking gaps and several smaller ones. The
+ - **A PR whose base is not the default branch is red.**
+ - **One check run serves every PR with the same head SHA.** When several open PRs share a head, SOBECK holds all of them.
+ - **Each run first marks the check "evaluating"** (Action required), so a stale success cannot outlive an outage or a revoked approval. Before writing a verdict, it re-reads the PR. If the head moved while judging, it writes nothing: the new head gets its own run.
+-- **SOBECK writes only to check runs it owns.** It marks them with `external_id: sobeck-gate` and only touches runs from `github-actions` that carry that id. A run named `sobeck` from anywhere else is never reused.
++- **SOBECK marks its check runs** with `external_id: sobeck-gate`, and it never reuses a run, its own or another's (see "The `sobeck` check").
+ - **More red paths:** `.tool-versions`, `.gitmodules`, `.mcp.json`, `**/CLAUDE.local.md` and `.husky/**`.
+ - **Stricter workflow tests:** no event data in a run step, env or input (script injection), no checkout of another repository, and exactly three write scopes on the gate job.
+ 
+diff --git a/src/sobeck/run.ts b/src/sobeck/run.ts
+index 2c063a7..bfc6d61 100644
+--- a/src/sobeck/run.ts
++++ b/src/sobeck/run.ts
+@@ -25,8 +25,6 @@ type GhPull = {
+   user: { login: string };
+ };
+ 
+-type CheckRun = { id: number; external_id?: string | null; app?: { slug?: string } | null };
+-
+ // Marks the check runs this gate owns, so a run named `sobeck` from another source is
+ // never mistaken for ours.
+ const EXTERNAL_ID = "sobeck-gate";
+@@ -57,31 +55,19 @@ async function writeCheck(
+ ): Promise<void> {
+   const output = { title, summary: summary.slice(0, 60000) };
+   const details = detailsUrl === undefined ? {} : { details_url: detailsUrl };
+-  const existing = await client.rest<{ check_runs?: CheckRun[] }>(
+-    "GET",
+-    `/repos/${repo}/commits/${headSha}/check-runs?check_name=${CHECK_NAME}`,
+-  );
+-  const found = existing?.check_runs?.find(
+-    (r) => r.external_id === EXTERNAL_ID && r.app?.slug === "github-actions",
+-  );
+-  if (found) {
+-    await client.rest("PATCH", `/repos/${repo}/check-runs/${found.id}`, {
+-      status: "completed",
+-      conclusion,
+-      output,
+-      ...details,
+-    });
+-  } else {
+-    await client.rest("POST", `/repos/${repo}/check-runs`, {
+-      name: CHECK_NAME,
+-      external_id: EXTERNAL_ID,
+-      head_sha: headSha,
+-      status: "completed",
+-      conclusion,
+-      output,
+-      ...details,
+-    });
+-  }
++  // Always a new run. A run is tied to the check suite that was current when it was
++  // created; when `checks` runs again on the same commit (a push, or an edit of the
++  // PR), GitHub starts a new suite and ignores runs in the old one. Reusing an old run
++  // would leave the required `sobeck` check missing. GitHub reads the latest run.
++  await client.rest("POST", `/repos/${repo}/check-runs`, {
++    name: CHECK_NAME,
++    external_id: EXTERNAL_ID,
++    head_sha: headSha,
++    status: "completed",
++    conclusion,
++    output,
++    ...details,
++  });
+ }
+ 
+ async function syncLabels(
+diff --git a/test/sobeck/run.test.ts b/test/sobeck/run.test.ts
+index 5e1a9b7..f58873c 100644
+--- a/test/sobeck/run.test.ts
++++ b/test/sobeck/run.test.ts
+@@ -89,7 +89,9 @@ test("run: a red PR gets an action_required check, auto-merge off, stale lane la
+   assert.deepEqual(body<{ labels: string[] }>(labels).labels, ["lane:red", "zd:apollo"]);
+ });
+ 
+-test("run: an existing sobeck check run is updated, not duplicated", async () => {
++test("run: every evaluation posts fresh check runs and never patches an old one", async () => {
++  // An old run may sit in a check suite GitHub no longer reads (after `checks` ran
++  // again on the same commit), so the gate never reuses one.
+   const { client, calls } = fakeClient(
+     routes([file("docs/a.md")], {
+       [`GET /repos/${REPO}/commits/${HEAD}/check-runs?check_name=sobeck`]: {
+@@ -105,12 +107,10 @@ test("run: an existing sobeck check run is updated, not duplicated", async () =>
+     policy: realPolicy,
+     codeOwnersText: undefined,
+   });
+-  assert.equal(
+-    find(calls, "PATCH", `/repos/${REPO}/check-runs/99`).length,
+-    2,
+-    "evaluating, then the verdict",
+-  );
+-  assert.equal(find(calls, "POST", `/repos/${REPO}/check-runs`).length, 0);
++  assert.equal(find(calls, "PATCH").length, 0);
++  const posts = find(calls, "POST", `/repos/${REPO}/check-runs`);
++  assert.equal(posts.length, 2, "evaluating, then the verdict");
++  assert.equal(body<{ conclusion: string }>(posts[1]).conclusion, "success");
+ });
+ 
+ test("run: a check run named sobeck that the gate does not own is never reused", async () => {

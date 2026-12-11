@@ -1,0 +1,183 @@
+diff --git a/src/queue/github.ts b/src/queue/github.ts
+index 04e3030..7ff11de 100644
+--- a/src/queue/github.ts
++++ b/src/queue/github.ts
+@@ -2,7 +2,7 @@
+ // a PR is. Any failure throws, so the queue never decides on a half-read answer.
+ 
+ import { BOT_LOGIN, CHECK_NAME } from "../sobeck/config.ts";
+-import { laneOfCheckRuns } from "../sobeck/demotion-read.ts";
++import { laneOfTitle } from "../sobeck/demotion-read.ts";
+ import type { GithubClient } from "../sobeck/github.ts";
+ import type { OpenPr, RebaseReader } from "./rebase.ts";
+ import type { PrState } from "./state.ts";
+@@ -20,6 +20,33 @@ type GhPull = {
+   merged_by?: { login?: string } | null;
+ };
+ 
++type GhCheckRun = {
++  id: number;
++  external_id?: string | null;
++  app?: { slug?: string } | null;
++  output?: { title?: string | null };
++};
++
++export type SobeckRun = { id: number; title: string | undefined };
++
++// SOBECK's check runs on a commit, newest first. The queue reads the verdict (the title)
++// and never a conclusion.
++export async function readSobeckRuns(
++  client: GithubClient,
++  repo: string,
++  sha: string,
++): Promise<SobeckRun[]> {
++  const res = await client.rest<{ check_runs?: GhCheckRun[] } | undefined>(
++    "GET",
++    `/repos/${repo}/commits/${sha}/check-runs?check_name=${CHECK_NAME}`,
++  );
++  if (!res || !Array.isArray(res.check_runs)) throw new Error(`check runs of ${sha} unreadable`);
++  return res.check_runs
++    .filter((r) => r.app?.slug === "github-actions" && typeof r.id === "number")
++    .map((r) => ({ id: r.id, title: r.output?.title ?? undefined }))
++    .sort((a, b) => b.id - a.id);
++}
++
+ export async function readPrStates(
+   client: GithubClient,
+   repo: string,
+@@ -33,10 +60,8 @@ export async function readPrStates(
+       typeof pull.merged_at === "string" ? "merged" : pull.state === "open" ? "open" : "closed";
+     let red = (pull.labels ?? []).some((l) => l.name === "lane:red");
+     if (state === "open" && !red && pull.head?.sha) {
+-      const runs = await client.rest<
+-        { check_runs?: Parameters<typeof laneOfCheckRuns>[0] } | undefined
+-      >("GET", `/repos/${repo}/commits/${pull.head.sha}/check-runs?check_name=${CHECK_NAME}`);
+-      red = laneOfCheckRuns(runs?.check_runs) === "red";
++      const [newest] = await readSobeckRuns(client, repo, pull.head.sha);
++      red = laneOfTitle(newest?.title) === "red";
+     }
+     out.set(number, { number, state, red });
+   }
+@@ -112,19 +137,8 @@ export async function sobeckVerdict(
+   repo: string,
+   sha: string,
+ ): Promise<string | undefined> {
+-  const res = await client.rest<{
+-    check_runs?: {
+-      id: number;
+-      external_id?: string | null;
+-      app?: { slug?: string } | null;
+-      output?: { title?: string | null };
+-    }[];
+-  }>("GET", `/repos/${repo}/commits/${sha}/check-runs?check_name=sobeck`);
+-  const ours = (res?.check_runs ?? [])
+-    .filter((r) => r.external_id === "sobeck-gate" && r.app?.slug === "github-actions")
+-    .filter((r) => r.output?.title && r.output.title !== "evaluating")
+-    .sort((a, b) => b.id - a.id);
+-  return ours[0]?.output?.title ?? undefined;
++  const runs = await readSobeckRuns(client, repo, sha);
++  return runs.find((r) => r.title && r.title !== "evaluating")?.title;
+ }
+ 
+ export async function readBranches(client: GithubClient, repo: string) {
+diff --git a/test/queue/github.test.ts b/test/queue/github.test.ts
+new file mode 100644
+index 0000000..c38c970
+--- /dev/null
++++ b/test/queue/github.test.ts
+@@ -0,0 +1,95 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { readPrStates, readSobeckRuns, sobeckVerdict } from "../../src/queue/github.ts";
++import { fakeClient } from "../sobeck/helpers.ts";
++
++const REPO = "o/r";
++const SHA = "a".repeat(40);
++const RUNS = `GET /repos/${REPO}/commits/${SHA}/check-runs?check_name=sobeck`;
++const run = (id: number, title: string | undefined, over: Record<string, unknown> = {}) => ({
++  id,
++  external_id: "sobeck-gate",
++  app: { slug: "github-actions" },
++  output: { title },
++  ...over,
++});
++
++test("sobeck runs: newest first, and only the id and the title are kept", async () => {
++  const { client } = fakeClient({
++    [RUNS]: { check_runs: [run(3, "green: cleared"), run(9, "red: held"), run(5, "evaluating")] },
++  });
++  assert.deepEqual(await readSobeckRuns(client, REPO, SHA), [
++    { id: 9, title: "red: held" },
++    { id: 5, title: "evaluating" },
++    { id: 3, title: "green: cleared" },
++  ]);
++});
++
++test("sobeck runs: a run of another app is not SOBECK's", async () => {
++  const { client } = fakeClient({
++    [RUNS]: {
++      check_runs: [
++        run(4, "green: cleared", { app: { slug: "some-other-app" } }),
++        run(2, "red: held"),
++      ],
++    },
++  });
++  assert.deepEqual(await readSobeckRuns(client, REPO, SHA), [{ id: 2, title: "red: held" }]);
++});
++
++test("sobeck runs: an answer that is not a list of runs throws", async () => {
++  const { client } = fakeClient({ [RUNS]: undefined });
++  await assert.rejects(readSobeckRuns(client, REPO, SHA), /unreadable/);
++  const bad = fakeClient({ [RUNS]: { check_runs: "no" } });
++  await assert.rejects(readSobeckRuns(bad.client, REPO, SHA), /unreadable/);
++});
++
++test("verdict: the newest title that is not evaluating", async () => {
++  const { client } = fakeClient({
++    [RUNS]: { check_runs: [run(1, "yellow: held"), run(8, "evaluating")] },
++  });
++  assert.equal(await sobeckVerdict(client, REPO, SHA), "yellow: held");
++  const none = fakeClient({ [RUNS]: { check_runs: [run(8, "evaluating"), run(9, undefined)] } });
++  assert.equal(await sobeckVerdict(none.client, REPO, SHA), undefined);
++});
++
++const pull = (over: Record<string, unknown> = {}) => ({
++  number: 7,
++  state: "open",
++  merged_at: null,
++  labels: [],
++  head: { sha: SHA },
++  ...over,
++});
++
++test("states: an open PR is red when SOBECK's newest verdict is red", async () => {
++  const red = fakeClient({
++    [`GET /repos/${REPO}/pulls/7`]: pull(),
++    [RUNS]: { check_runs: [run(1, "green: cleared"), run(2, "red: held")] },
++  });
++  assert.equal((await readPrStates(red.client, REPO, [7])).get(7)?.red, true);
++  const green = fakeClient({
++    [`GET /repos/${REPO}/pulls/7`]: pull(),
++    [RUNS]: { check_runs: [run(1, "red: held"), run(2, "green: cleared")] },
++  });
++  assert.equal((await readPrStates(green.client, REPO, [7])).get(7)?.red, false);
++});
++
++test("states: a lane:red label is enough, a merged PR reads no check run", async () => {
++  const labelled = fakeClient({
++    [`GET /repos/${REPO}/pulls/7`]: pull({ labels: [{ name: "lane:red" }] }),
++  });
++  assert.equal((await readPrStates(labelled.client, REPO, [7])).get(7)?.red, true);
++  assert.equal(labelled.calls.filter((c) => c.path.includes("check-runs")).length, 0);
++  const merged = fakeClient({
++    [`GET /repos/${REPO}/pulls/7`]: pull({ state: "closed", merged_at: "2026-12-10T00:00:00Z" }),
++  });
++  const got = (await readPrStates(merged.client, REPO, [7])).get(7);
++  assert.deepEqual([got?.state, got?.red], ["merged", false]);
++  assert.equal(merged.calls.filter((c) => c.path.includes("check-runs")).length, 0);
++});
++
++test("states: a PR that cannot be read throws", async () => {
++  const { client } = fakeClient({});
++  await assert.rejects(readPrStates(client, REPO, [7]), /cannot be read/);
++});

@@ -1,0 +1,10 @@
+{
+  "id": "r12-status-after-run",
+  "pin": "d91d6c21194c5747f072c5f0a8d819c25328d5f3",
+  "expect": {
+    "kind": "bug",
+    "file": "src/gaia/eval.ts",
+    "lines": [527, 527],
+    "what": "The status of a run evaluated on the old head is posted on the head read after the run, so a push during the run gets a success it never earned."
+  }
+}

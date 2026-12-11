@@ -1,0 +1,10 @@
+{
+  "id": "r11-sobeck-run-reader",
+  "pin": "d91d6c21194c5747f072c5f0a8d819c25328d5f3",
+  "expect": {
+    "kind": "bug",
+    "file": "src/queue/github.ts",
+    "lines": [45, 45],
+    "what": "The shared reader keeps a check run only by app slug and drops the check on external_id sobeck-gate that laneOfCheckRuns requires, so a workflow job named sobeck from the PR can set the lane."
+  }
+}
