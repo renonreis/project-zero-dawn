@@ -2,16 +2,16 @@
   "version": 1,
   "reviewers": {
     "opus": {
-      "found": 6,
-      "bugs": 6,
-      "falseBlocks": 0,
-      "clean": 4
+      "found": 9,
+      "bugs": 10,
+      "falseBlocks": 1,
+      "clean": 7
     },
     "sonnet": {
-      "found": 6,
-      "bugs": 6,
-      "falseBlocks": 0,
-      "clean": 4
+      "found": 7,
+      "bugs": 10,
+      "falseBlocks": 1,
+      "clean": 7
     }
   }
 }
