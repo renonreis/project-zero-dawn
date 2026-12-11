@@ -32,6 +32,8 @@ An eval regresses when any of these holds against the baseline:
 
 One regression makes the whole run a failure.
 
+An eval that stopped on the usage limit is `no-result`. It measured the quota and not the prompts, so it is not a regression. It is not a pass either: the run still fails. Run it again after the back-off.
+
 ## How the eval status gates PRs
 
 The paths that need an eval are listed under `evalGate` in `policy/risk.json`. They cover prompts and routing.
