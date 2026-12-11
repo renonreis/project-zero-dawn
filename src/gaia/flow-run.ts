@@ -4,7 +4,7 @@
 
 import { randomUUID } from "node:crypto";
 import { compressOutput } from "../hooks/decide.ts";
-import { laneOfDiff } from "../policy/lane.ts";
+import { laneOfDiff, laneOfFile } from "../policy/lane.ts";
 import { loadOwnershipFile, ownsPath } from "../policy/ownership.ts";
 import { loadPolicyFile } from "../policy/policy.ts";
 import { checkThread, isTestFile } from "../policy/spec.ts";
@@ -340,6 +340,8 @@ export async function runFlow(
       "## Task",
       `Goal: ${task.goal}`,
       `Effort: ${task.effort}`,
+      // The stage prompts and the hook's denials speak of the task's lane, so the model is told.
+      `Lane: ${task.lane}`,
       "",
       ...answersBlock(def),
       "## Inputs",
@@ -489,6 +491,25 @@ export async function runFlow(
       withAddedLines(entries, addedLinesByFile(patch)),
     );
     if (rank(lane.lane) > rank(task.lane)) throw new Stop("lane_exceeded", lane.reason);
+  };
+
+  // The lane of the plan, by path alone, before develop spends a session on it. A planned file
+  // above the task's lane would end the run at the diff check anyway: this stops it one
+  // stage earlier. It is not a retry, as with the diff. The diff check stays the gate, because
+  // it also reads the added lines and sees what was written and not only what was planned.
+  const checkPlanLane = (files: string[]) => {
+    const policy = loadPolicyFile(`${paths.control}/policy/risk.json`);
+    const over = files
+      .map((f) => laneOfFile(policy, f))
+      .filter((r) => rank(r.lane) > rank(task.lane));
+    const worst = over.sort((x, y) => rank(y.lane) - rank(x.lane))[0];
+    if (worst) {
+      const more = over.length > 1 ? ` (and ${over.length - 1} more planned file(s))` : "";
+      throw new Stop(
+        "lane_exceeded",
+        `the plan needs a file above the task's lane: ${worst.reason}${more}`,
+      );
+    }
   };
 
   const commit = async (def: StageDef) => {
@@ -689,6 +710,7 @@ export async function runFlow(
         throw new Stop("needs_answers", `${def.name} asked for the engineer's answers`);
       }
       if (errors.length === 0 && parsed.ok) {
+        if (def.name === "architect" && "files" in parsed.value) checkPlanLane(parsed.value.files);
         if (def.name === "scope" && task.answers) writeAnswers();
         await commit(def);
         s.summary = "approach" in parsed.value ? parsed.value.approach : parsed.value.summary;
