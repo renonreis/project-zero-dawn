@@ -19,6 +19,8 @@ Per repo and lane (`green`, `yellow`, `red`, or `unknown` when SOBECK left no ve
 - mean retries per run;
 - reverts and escapes since the last change to `policy/levels.json`;
 - output tokens per merged PR: all output tokens of the lane over its merged agent PRs;
+- behaviour choices per merged PR (second table): the mean number of behaviour choices that the PR's GAIA run made without being asked, with the number of PRs it covers. Only GAIA runs have a final record, so a PR opened by hand is not counted, and a merged PR whose run has no count (an older run) is left out of the mean. `n/a` means no PR is covered;
+- parked runs: final records that ended in `needs_answers`;
 - estimated quota: total output tokens plus the count of `usage_limit` stops. The Pro plan shows no quota number, so this is an estimate.
 
 Eval records (`kind: "eval"`) are never counted. With no `escaped-bug` labels, the report says "no escapes labelled in N days". That is a prompt to check by hand, not proof that nothing escaped.

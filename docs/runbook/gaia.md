@@ -126,6 +126,10 @@ After the level reaches 3, a yellow PR clears alone only when every required `re
 | `needs_answers` | A `scope` or `architect` stage asked a question, so the run stopped before any push (F4.5.2). The worktree and branch are removed. The note `~/.zero-dawn/inbox/<run-id>.md` has the questions, their options, the model's recommendation (not applied), the spec so far and an `answers` block to paste. | Write the answers into the task file's `answers`, then set a newer `queueEntry` or run `pnpm gaia run <id>`. The run starts again from `scope`. The night loop does not count it as a failure. |
 | `error` | Something failed in GAIA itself (git, `pnpm install`, a push, `gh pr create`, an unreadable `context` file). The detail has the message. | Read the detail in the log, fix the cause, run again. |
 
+### Choices (F4.5.3)
+
+`develop` and `test` end with `{"summary", "choices": [{"kind": "implementation" | "behaviour", "text"}]}`: at most 30, each text at most 300 characters, `[]` when none. A missing or malformed list is the usual stage retry (not a park, because a choice is not a question). Choices add up over the run, and a repeat of the same kind and text is dropped. The PR body's TL;DR has a line `Escolhas de comportamento (não pedidas): <n> (implementação: <m>)` followed by the behaviour choices, or `nenhuma`; the implementation choices are in a section of the body. Each text is cut to one line and printed as inline code, so it cannot add a link, a comment or a line that other tools read. The final record has `choices: {"implementation", "behaviour"}`. A count never blocks anything; `report metrics` shows the mean per merged PR.
+
 Worktrees are removed after `pr_opened` and `needs_answers`. For every other outcome the worktree stays so you can inspect it. Its path is in the final log record.
 
 ## Logs
