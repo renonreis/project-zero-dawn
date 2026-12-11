@@ -119,7 +119,7 @@ After the level reaches 3, a yellow PR clears alone only when every required `re
 | --- | --- | --- |
 | `pr_opened` | All `doneWhen` checks passed. The branch is pushed and the PR is open. The worktree is removed. | Review the PR. Red paths need a human review. |
 | `done_when_failed` | A check still failed after `retries` resumes. The detail lists the failing labels. | Open the kept worktree. Fix the task, the checks or the spec, then run again. |
-| `lane_exceeded` | The diff is in a higher lane than the task's `lane`. Nothing from the worktree ran. The detail holds the reason from the policy. | Check the diff. Raise `lane` only if the change belongs there (red needs a human review), or narrow the goal. |
+| `lane_exceeded` | The diff is in a higher lane than the task's `lane`. Nothing from the worktree ran. The detail holds the reason from the policy. In the feature flow, the run also stops here when the architect's plan names a file above the lane, before develop starts; the detail then begins with "the plan needs a file above the task's lane". | Check the diff, or the planned file in the detail. Raise `lane` only if the change belongs there (red needs a human review), or narrow the goal. |
 | `cap_reached` | A cap was hit: wall time, output tokens or turns (the detail says which). The model was stopped. | Narrow the goal, or raise the cap within its limit. |
 | `usage_limit` | The model reported a usage limit, or a back-off was already active. GAIA wrote a back-off. | Wait, or clear the back-off (below). |
 | `no_changes` | The model finished with an empty diff against `origin/main`. | Check that the goal asks for a change and that `context` points at the right files. |
