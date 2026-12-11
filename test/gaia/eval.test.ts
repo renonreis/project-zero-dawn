@@ -617,3 +617,11 @@ test("suite record: a run against a PR writes none", async () => {
   await runEval({ repo: REPO, pr: 5, updateBaseline: false }, PATHS, f.deps);
   assert.equal(f.logs.filter((r) => r.phase === "suite").length, 0);
 });
+
+test("flow eval: a task that ends in needs_answers has not passed", async () => {
+  const f = fake({ baseline: BASE, outcomes: { "eval-b": { outcome: "needs_answers" } } });
+  const out = await runEval({ repo: REPO, pr: 5, updateBaseline: false }, PATHS, f.deps);
+  assert.equal(out.state, "failure");
+  assert.equal(postBody(f).state, "failure");
+  assert.match(postBody(f).description, /1 regression/);
+});

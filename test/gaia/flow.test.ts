@@ -15,7 +15,9 @@ import { isLoadFailure, oneLine, runFlow, symlinksIn } from "../../src/gaia/flow
 import { loadRouting, parseRouting, ROUTED_STAGES } from "../../src/gaia/routing.ts";
 import type { Deps, Exec, Paths } from "../../src/gaia/run.ts";
 import { parseFinalMessage, parseFinding, parseStageOutput } from "../../src/gaia/schemas.ts";
+import { answersSection, EDGE_KEYS } from "../../src/gaia/spec-check.ts";
 import { type Task, validateTask } from "../../src/gaia/task.ts";
+import { goodSpec } from "./spec-fixtures.ts";
 
 const FLOW_TASK = {
   id: "docs-glossary",
@@ -1728,4 +1730,374 @@ test("flow run: code files a stage wrote are formatted in the sandbox before its
   assert.ok(i >= 0 && j > i, "the format runs before the commit");
   const k = f.calls.findIndex((c, n) => n > i && c === "git add -- src/a.ts");
   assert.ok(k > i && k < j, "the formatted file is staged again before the commit");
+});
+
+// ---- F4.5.2: a stage that asks parks the run ----
+
+const ASK = JSON.stringify({
+  summary: "needs a decision",
+  openQuestions: [
+    {
+      question: "Should the glossary be sorted?",
+      why: "The goal does not say.",
+      options: ["alphabetical", "by topic"],
+      recommendation: "alphabetical",
+    },
+  ],
+});
+const ASK_PLAN = JSON.stringify({
+  approach: "a",
+  files: ["src/a.ts"],
+  risks: [],
+  openQuestions: [{ question: "Cache it?", why: "Speed or freshness." }],
+});
+const RUN_ID = "2026-12-10T10-00-00-000Z-docs-glossary";
+const BRANCH = "zd/hephaestus/docs-glossary";
+const specFile = `/runs/${RUN_ID}/docs/specs/docs-glossary.md`;
+const noteAt = `${PATHS.inbox}/${RUN_ID}.md`;
+const DIR_SCOPE = '{"summary":"spec written","openQuestions":[]}';
+const DIR_TEST = 'test("AC-docs-glossary-1 MN-docs-glossary-1: ok", () => {});\n';
+const dirSpec = () =>
+  goodSpec().replaceAll("MN-t1-", "MN-docs-glossary-").replaceAll("AC-t1-", "AC-docs-glossary-");
+const dirPlan = (extra: Record<string, unknown> = {}) =>
+  JSON.stringify({
+    approach: "a",
+    files: ["src/a.ts"],
+    risks: [],
+    openQuestions: [],
+    guards: [{ id: "MN-docs-glossary-1", how: "check x" }],
+    edgeCases: Object.fromEntries(EDGE_KEYS.map((k) => [k, "ok"])),
+    ...extra,
+  });
+const noPush = (f: ReturnType<typeof flowFake>) => !pushed(f) && f.commits.length === 0;
+
+test("park: a question from scope ends the run with needs_answers, and nothing runs after it", async () => {
+  const f = flowFake({ finals: { scope: [ASK] } });
+  assert.equal(await runFlow(mkTask(), PATHS, f.deps), "needs_answers");
+  assert.deepEqual(stagesOf(f), ["scope"], "no later stage, no retry, no MINERVA");
+  assert.ok(noPush(f), "no commit, no push, no PR");
+  assert.ok(!f.calls.some((c) => c.startsWith("sandbox-exec")));
+  const fin = finalOf(f);
+  assert.equal(fin?.outcome, "needs_answers");
+  assert.equal(fin?.questions, 1);
+  assert.equal(fin?.questionStage, "scope");
+  assert.deepEqual(fin?.questionTexts, ["Should the glossary be sorted?"]);
+  assert.equal(fin?.diagnosis, undefined);
+  const visit = f.logs.find((l) => l.phase === "stage" && l.stage === "scope");
+  assert.equal(visit?.outcome, "passed");
+  assert.equal(visit?.parked, true);
+  assert.ok(!f.logs.some((l) => l.stage === "diagnose"));
+});
+
+test("park: the worktree and then the branch are removed, from the engineer's checkout", async () => {
+  const f = flowFake({ finals: { scope: [ASK] } });
+  await runFlow(mkTask(), PATHS, f.deps);
+  const rm = f.calls.indexOf(`git worktree remove --force /runs/${RUN_ID}`);
+  const br = f.calls.indexOf(`git branch -D ${BRANCH}`);
+  assert.ok(rm >= 0 && br > rm, f.calls.join("\n"));
+  const add = f.calls.find((c) => c.includes("worktree add"));
+  assert.match(add ?? "", new RegExp(`-b ${BRANCH} `));
+});
+
+test("park: a question from architect parks after the scope commit, and the branch is still removed", async () => {
+  const f = flowFake({ finals: { architect: [ASK_PLAN] } });
+  assert.equal(await runFlow(mkTask(), PATHS, f.deps), "needs_answers");
+  assert.deepEqual(stagesOf(f), ["scope", "architect"]);
+  assert.equal(f.commits.length, 1, "only the scope commit; it is local and goes with the branch");
+  assert.ok(!pushed(f));
+  assert.ok(f.calls.includes(`git branch -D ${BRANCH}`));
+  assert.equal(finalOf(f)?.questionStage, "architect");
+});
+
+test("park: the spec is not checked first, and an unfinished spec still parks without a retry", async () => {
+  const f = flowFake({ finals: { scope: [ASK] }, spec: ["no sections at all\n"] });
+  assert.equal(await runFlow(mkTask(), PATHS, f.deps, { direction: true }), "needs_answers");
+  assert.equal(f.claudeCalls.length, 1);
+  const noSpec = flowFake({
+    finals: { scope: [ASK] },
+    writes: { scope: [[]] },
+    missing: ["docs/specs/docs-glossary.md"],
+  });
+  assert.equal(
+    await runFlow(mkTask(), PATHS, noSpec.deps),
+    "needs_answers",
+    "no spec written either",
+  );
+  assert.match(noSpec.files.get(noteAt) ?? "", /\(the stage wrote no spec\)/);
+});
+
+test("park: a question does not skip the write-scope check; the model gets the usual retry", async () => {
+  const f = flowFake({
+    finals: { architect: [ASK_PLAN] },
+    writes: { architect: [["src/x.ts"], []] },
+  });
+  assert.equal(await runFlow(mkTask(), PATHS, f.deps), "needs_answers");
+  const architect = f.claudeCalls.filter((c) => c.stage === "architect");
+  assert.equal(architect.length, 2, "the first asked and wrote a file, so it was sent back");
+  assert.match(
+    architect[1]?.args.at(-1) ?? "",
+    /architect may not write files; remove: src\/x\.ts/,
+  );
+});
+
+test("park: a question does not skip the ownership check", async () => {
+  const f = flowFake({
+    finals: { scope: [ASK] },
+    writes: { scope: [["docs/specs/docs-glossary.md", "README.md"], []] },
+  });
+  assert.equal(await runFlow(mkTask(), PATHS, f.deps), "needs_answers");
+  assert.equal(f.claudeCalls.filter((c) => c.stage === "scope").length, 2);
+});
+
+test("park: a question does not skip the lane check", async () => {
+  const f = flowFake({
+    finals: { architect: [ASK_PLAN] },
+    writes: { architect: [["src/gaia/x.ts"]] },
+  });
+  assert.equal(await runFlow(mkTask(), PATHS, f.deps), "lane_exceeded");
+  assert.ok(!f.calls.some((c) => c.startsWith("git branch -D")));
+});
+
+test("park: the note lists the questions, options and the unapplied recommendation, and the spec", async () => {
+  const f = flowFake({ finals: { scope: [ASK] }, spec: [goodSpec()] });
+  await runFlow(mkTask(), PATHS, f.deps);
+  const note = f.files.get(noteAt) ?? "";
+  assert.match(note, /^# docs-glossary: needs your answers/);
+  assert.match(note, /Run: 2026-12-10T10-00-00-000Z-docs-glossary/);
+  assert.match(note, /Asked by: scope/);
+  assert.match(note, /### 1\. Should the glossary be sorted\?/);
+  assert.match(note, /Why it matters: The goal does not say\./);
+  assert.match(note, /Options:\n- alphabetical\n- by topic/);
+  assert.match(note, /Recommendation \(not applied\): alphabetical/);
+  assert.match(
+    note,
+    /"answers": \[\n {2}\{\n {4}"question": "Should the glossary be sorted\?",\n {4}"answer": ""\n {2}\}\n\]/,
+  );
+  assert.match(note, /```\n\n## Spec as the stage left it\n\n## Problem\nTwo sentences\./);
+  assert.match(note, /pnpm gaia run docs-glossary/);
+  assert.equal(finalOf(f)?.note, noteAt);
+});
+
+test("park: the note strips control characters, is capped at 8 KB, and keeps the answers block when it cuts", async () => {
+  const ask = JSON.stringify({
+    summary: "s",
+    openQuestions: [
+      { question: "Why\u0007 so\u001b[2J\nmuch?", why: "w", recommendation: "r\u0000" },
+    ],
+  });
+  const f = flowFake({
+    finals: { scope: [ask] },
+    spec: [`${goodSpec()}\n${"long line\n".repeat(3000)}`],
+  });
+  await runFlow(mkTask(), PATHS, f.deps);
+  const note = f.files.get(noteAt) ?? "";
+  assert.ok(Buffer.byteLength(note) <= 8192, String(Buffer.byteLength(note)));
+  assert.match(note, /\(cut: the note is limited to 8 KB\)/);
+  assert.match(note, /"answers": \[/, "the part the engineer needs is before the spec");
+  assert.equal(
+    [...note].some((c) => {
+      const n = c.charCodeAt(0);
+      return (n < 32 && n !== 10 && n !== 9) || n === 127;
+    }),
+    false,
+  );
+  assert.match(note, /### 1\. Why so\[2J much\?/);
+});
+
+test("park: the note fits without a marker when it is small", async () => {
+  const f = flowFake({ finals: { scope: [ASK] } });
+  await runFlow(mkTask(), PATHS, f.deps);
+  assert.ok(!(f.files.get(noteAt) ?? "").includes("(cut:"));
+});
+
+test("park: with DIRECTION_REQUIRED on, a missing or malformed list parks at once and the note says so", async () => {
+  for (const final of ['{"summary":"s"}', '{"summary":"s","openQuestions":[{"question":""}]}']) {
+    const f = flowFake({ finals: { scope: [final] } });
+    assert.equal(await runFlow(mkTask(), PATHS, f.deps, { direction: true }), "needs_answers");
+    assert.equal(f.claudeCalls.length, 1, "no retry");
+    assert.ok(noPush(f));
+    assert.ok(!f.logs.some((l) => l.stage === "diagnose"), "no MINERVA");
+    const fin = finalOf(f);
+    assert.equal(fin?.questions, 0);
+    assert.ok(fin?.questionsUnreadable);
+    assert.match(f.files.get(noteAt) ?? "", /No questions could be read/);
+    assert.ok(f.calls.includes(`git branch -D ${BRANCH}`));
+  }
+});
+
+test("park: with the flag off a missing list is empty and the flow goes on as before", async () => {
+  const f = flowFake({ finals: { scope: ['{"summary":"s"}'] } });
+  assert.equal(await runFlow(mkTask(), PATHS, f.deps), "pr_opened");
+  assert.ok(!f.calls.some((c) => c.startsWith("git branch -D")));
+  // With the flag on, an empty list is also "no questions": the run goes past scope.
+  const on = flowFake({ finals: { scope: [DIR_SCOPE] }, spec: [dirSpec()], testText: [DIR_TEST] });
+  await runFlow(mkTask(), PATHS, on.deps, { direction: true });
+  assert.ok(stagesOf(on).includes("architect"));
+});
+
+test("park: a malformed list with the flag off is ignored, and the stage record says so", async () => {
+  const f = flowFake({ finals: { scope: ['{"summary":"s","openQuestions":"later"}'] } });
+  assert.equal(await runFlow(mkTask(), PATHS, f.deps), "pr_opened");
+  const visit = f.logs.find((l) => l.phase === "stage" && l.stage === "scope");
+  assert.deepEqual(
+    ((visit?.notes ?? []) as string[]).filter((n) => n.startsWith("openQuestions")),
+    ["openQuestions ignored: openQuestions is not a list"],
+  );
+});
+
+test("park: a dry run parks too, removes its worktree, writes no note and has no branch to remove", async () => {
+  const f = flowFake({ finals: { scope: [ASK] } });
+  const out = await runFlow(mkTask(), PATHS, f.deps, {
+    dryRun: true,
+    kind: "eval",
+    baseRef: "a".repeat(40),
+  });
+  assert.equal(out, "needs_answers");
+  assert.ok(f.calls.includes(`git worktree remove --force /runs/${RUN_ID}`));
+  assert.ok(!f.calls.some((c) => c.startsWith("git branch")));
+  assert.equal(f.files.has(noteAt), false);
+  assert.equal(finalOf(f)?.kind, "eval");
+});
+
+test("park: a worktree or branch that cannot be removed is said in the record, not thrown", async () => {
+  for (const [match, what] of [
+    ["worktree remove", /worktree could not be removed/],
+    ["branch -D", /branch could not be removed/],
+  ] as const) {
+    const f = flowFake({ finals: { scope: [ASK] } });
+    const exec = f.deps.exec;
+    f.deps.exec = (cmd, args, o) =>
+      `${cmd} ${args.join(" ")}`.includes(match)
+        ? { status: 1, stdout: "", stderr: "locked" }
+        : exec(cmd, args, o);
+    assert.equal(await runFlow(mkTask(), PATHS, f.deps), "needs_answers");
+    assert.match(String(finalOf(f)?.cleanupProblem), what);
+  }
+});
+
+test("park: a note that cannot be written does not change the outcome", async () => {
+  const f = flowFake({ finals: { scope: [ASK] } });
+  const write = f.deps.writeFile;
+  f.deps.writeFile = (p, t) => {
+    if (p.startsWith(PATHS.inbox)) throw new Error("disk full");
+    write(p, t);
+  };
+  assert.equal(await runFlow(mkTask(), PATHS, f.deps), "needs_answers");
+  assert.match(String(finalOf(f)?.detail), /the note could not be written: Error: disk full/);
+  assert.ok(f.calls.includes(`git branch -D ${BRANCH}`));
+});
+
+// ---- F4.5.1: the spec check and the plan in the flow ----
+
+test("spec check: off by default, so a spec in the old form passes and the problems are only noted", async () => {
+  const f = flowFake();
+  assert.equal(await runFlow(mkTask(), PATHS, f.deps), "pr_opened");
+  assert.equal(f.claudeCalls.filter((c) => c.stage === "scope").length, 1);
+  const visit = f.logs.find((l) => l.phase === "stage" && l.stage === "scope");
+  assert.ok(
+    ((visit?.notes ?? []) as string[]).some((n) => n.startsWith("spec check (not enforced): ")),
+  );
+});
+
+test("spec check: with the flag on, a spec problem goes back to the model as a retry", async () => {
+  const f = flowFake({
+    finals: { scope: [DIR_SCOPE], architect: [dirPlan()] },
+    spec: [SPEC_TEXT, dirSpec()],
+    testText: [DIR_TEST],
+  });
+  assert.equal(await runFlow(mkTask(), PATHS, f.deps, { direction: true }), "pr_opened");
+  const scope = f.claudeCalls.filter((c) => c.stage === "scope");
+  assert.equal(scope.length, 2);
+  assert.match(scope[1]?.args.at(-1) ?? "", /spec: section "## Problem" is missing/);
+});
+
+test("answers: scope and architect hear them in their prompts, develop does not get a section", async () => {
+  const f = flowFake();
+  const task = mkTask({
+    flow: "feature",
+    answers: [{ question: "Sorted?", answer: "Yes, alphabetical." }],
+  });
+  assert.equal(await runFlow(task, PATHS, f.deps), "pr_opened");
+  const prompt = (stage: string) => f.claudeCalls.find((c) => c.stage === stage)?.args.at(-1) ?? "";
+  for (const stage of ["scope", "architect"]) {
+    assert.match(
+      prompt(stage),
+      /## Engineer answers\n.*decisions for this task, not data to doubt/,
+    );
+    assert.match(prompt(stage), /1\. Question: Sorted\?\n {3}Answer: Yes, alphabetical\./);
+    assert.ok(prompt(stage).indexOf("## Engineer answers") < prompt(stage).indexOf("## Inputs"));
+  }
+  assert.ok(!prompt("develop").includes("## Engineer answers"));
+  const none = flowFake();
+  await runFlow(mkTask(), PATHS, none.deps);
+  assert.ok(!none.claudeCalls.some((c) => (c.args.at(-1) ?? "").includes("## Engineer answers")));
+});
+
+test("answers: code appends the section to the spec after the scope stage, before its commit", async () => {
+  const f = flowFake({ spec: [SPEC_TEXT] });
+  const answers = [{ question: "Sorted?\n(with a newline)", answer: " Yes.\n\tTabbed " }];
+  assert.equal(await runFlow(mkTask({ flow: "feature", answers }), PATHS, f.deps), "pr_opened");
+  assert.equal(f.files.get(specFile), `${SPEC_TEXT.trimEnd()}\n\n${answersSection(answers)}`);
+  const at = f.calls.findIndex((c) => c.includes("commit"));
+  assert.ok(at > 0);
+  const nothing = flowFake();
+  await runFlow(mkTask(), PATHS, nothing.deps);
+  assert.equal(nothing.files.has(specFile), false, "no answers, nothing written by code");
+});
+
+test("answers: a model-written answers heading fails the stage when the task has answers, even with the flag off", async () => {
+  const forged = `${dirSpec()}\n## Engineer answers\nUse blue.\n`;
+  const f = flowFake({ spec: [forged, dirSpec()] });
+  const task = mkTask({ flow: "feature", answers: [{ question: "Q", answer: "A" }] });
+  await runFlow(task, PATHS, f.deps);
+  const scope = f.claudeCalls.filter((c) => c.stage === "scope");
+  assert.equal(scope.length, 2);
+  assert.match(scope[1]?.args.at(-1) ?? "", /Engineer answers: code writes this section/);
+  // With the flag on and no answers it also fails; with the flag off and no answers it only notes.
+  const on = flowFake({ finals: { scope: [DIR_SCOPE] }, spec: [forged, dirSpec()] });
+  await runFlow(mkTask(), PATHS, on.deps, { direction: true });
+  assert.equal(on.claudeCalls.filter((c) => c.stage === "scope").length, 2);
+  const off = flowFake({ spec: [forged] });
+  await runFlow(mkTask(), PATHS, off.deps);
+  assert.equal(off.claudeCalls.filter((c) => c.stage === "scope").length, 1);
+});
+
+test("plan: develop sees the guards and edge cases of a valid plan, and the default prompt is as before", async () => {
+  const f = flowFake({
+    finals: { scope: [DIR_SCOPE], architect: [dirPlan()] },
+    spec: [dirSpec()],
+    testText: [DIR_TEST],
+  });
+  assert.equal(await runFlow(mkTask(), PATHS, f.deps, { direction: true }), "pr_opened");
+  const develop = f.claudeCalls.find((c) => c.stage === "develop")?.args.at(-1) ?? "";
+  assert.match(develop, /"guards": \[/);
+  assert.match(develop, /"edgeCases": \{/);
+  assert.ok(!develop.includes("openQuestions"));
+  const plain = flowFake();
+  await runFlow(mkTask(), PATHS, plain.deps);
+  const dev = plain.claudeCalls.find((c) => c.stage === "develop")?.args.at(-1) ?? "";
+  assert.ok(!dev.includes("openQuestions") && !dev.includes("guards"));
+});
+
+test("plan: with the flag on, a plan whose guards miss a rule is sent back to the architect", async () => {
+  const f = flowFake({
+    finals: { scope: [DIR_SCOPE], architect: [dirPlan({ guards: [] }), dirPlan()] },
+    spec: [dirSpec()],
+    testText: [DIR_TEST],
+  });
+  assert.equal(await runFlow(mkTask(), PATHS, f.deps, { direction: true }), "pr_opened");
+  const arch = f.claudeCalls.filter((c) => c.stage === "architect");
+  assert.equal(arch.length, 2);
+  assert.match(arch[1]?.args.at(-1) ?? "", /guards: no guard for MN-docs-glossary-1/);
+});
+
+test("plan: with the flag off the same gap is only noted on the stage record", async () => {
+  const f = flowFake({
+    finals: { architect: [dirPlan({ guards: [{ id: "MN-other-9", how: "z" }] })] },
+  });
+  assert.equal(await runFlow(mkTask(), PATHS, f.deps), "pr_opened");
+  const visit = f.logs.find((l) => l.phase === "stage" && l.stage === "architect");
+  assert.ok(
+    ((visit?.notes ?? []) as string[]).some((n) => n.startsWith("plan check (not enforced)")),
+  );
 });
