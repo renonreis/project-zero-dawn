@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Project Zero Dawn is an agent factory. Read `docs/scope/scope.md` before you change anything. It holds the decisions (D1 to D11) and the order of the work.
+Project Zero Dawn is an agent factory. Read `docs/scope/scope.md` before you change anything. It holds the decisions and the order of the work.
 
 ## Commands
 
@@ -10,14 +10,14 @@ Project Zero Dawn is an agent factory. Read `docs/scope/scope.md` before you cha
 - `pnpm test`: run the tests with `node --test`.
 - `pnpm format`: format the code with Biome, in place.
 - `pnpm bot <command> [args...]`: run one command as the bot (`git commit`, `git push`, `gh pr create`). It mints a 1-hour token from the Keychain key, limited to this repo, and revokes it after.
-- `pnpm gaia run <task-id>`: run the task in `~/.zero-dawn/tasks/<task-id>.json` from worktree to PR. Only the engineer starts runs (A4: no night loops before slice 3).
+- `pnpm gaia run <task-id>`: run the task in `~/.zero-dawn/tasks/<task-id>.json` from worktree to PR. Only the engineer starts a run by hand. The night loop starts queued tasks on its own, within its caps (A4, `docs/runbook/night.md`).
 - See docs/scope/scope.md for what to build and in what order.
 - `pnpm ruleset:apply [--dry-run]`: apply `.github/rulesets/main.json` to GitHub. Only the engineer runs it, or tells you to.
 
 ## Rules
 
 - **This repo is public.** Never commit secrets, keys, tokens, personal data, or any mention of the engineer's other projects (names, plans, status). Those live in the harness's private registry.
-- **Red paths need a human PR review.** Red is the control surface: the risk policy file, the gate (SOBECK), hooks and `.claude/` settings, `.github/` (workflows, CODEOWNERS, rulesets), bot permissions, and `AGENTS.md`/`CLAUDE.md`. Until the policy file exists, treat those paths as red. Prompts and skills are yellow. Docs and tests are green.
+- **Red paths need a human PR review.** `policy/risk.json` says which lane a path is in, and that file decides. In short, red is the control surface: the policy, the gate (SOBECK), GAIA, the queue, the report, the evals, hooks and `.claude/` settings, `.github/` (workflows, CODEOWNERS, rulesets), package and tool config, and `AGENTS.md`/`CLAUDE.md`. Prompts and skills are yellow, except the review prompt and the model routing, which are red. Docs and tests are green.
 - **Approvals live only in GitHub** (PR review, rulesets, required checks). Never write approval trailers or approval files.
 - **Always ask the engineer first** before deploying, spending money, deleting data, or using a paid API. Use Claude models only.
 - **Do not fill an open decision with a default (D12).** When a task leaves a product or behaviour decision open, ask the engineer first. If you made a behaviour choice no one asked for, list it in the PR's TL;DR.
