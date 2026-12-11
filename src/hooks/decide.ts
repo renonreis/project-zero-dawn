@@ -24,6 +24,11 @@ export function isGaiaMode(env: Env): boolean {
   return typeof env.ZD_RUN_ID === "string" && env.ZD_RUN_ID !== "";
 }
 
+// The end of a denial the model can act on: no other route to the same write, and where to
+// say that the task needs it. A denial with no next step was answered with the same call again.
+const NEXT =
+  "Do not write it another way. If the task cannot be done without it, say so in your final message.";
+
 const allow = (reason = "allowed"): Decision => ({ action: "allow", reason });
 const deny = (reason: string): Decision => ({ action: "deny", reason });
 
@@ -133,12 +138,17 @@ export function decidePreToolUse(input: HookInput, ctx: PreContext): Decision {
     // Flow stages set ZD_FUNCTION. A set value that owns nothing (even "") denies.
     const fn = ctx.env.ZD_FUNCTION;
     if (fn !== undefined && !ownsPath(ctx.ownership, fn, rel.replaceAll("\\", "/"))) {
-      const why = ctx.ownership.ok ? `${fn} does not own it` : ctx.ownership.reason;
-      return deny(`${rel} is outside the files owned by "${fn}": ${why}`);
+      // The model is told its stage, never the function label, so the denial names the stage.
+      const stage = str(ctx.env.ZD_STAGE);
+      const who = stage ? `the ${stage} stage` : `"${fn}"`;
+      const why = ctx.ownership.ok ? "" : ` (${ctx.ownership.reason})`;
+      return deny(`${rel} is not a file ${who} may write${why}. ${NEXT}`);
     }
     const result = laneOfFile(ctx.policy, rel, addedText(tool, toolInput));
     if (rank(result.lane) > rank(taskLane)) {
-      return deny(`${rel} is ${result.lane} but this task is ${taskLane}: ${result.reason}`);
+      return deny(
+        `${rel} is ${result.lane} but this task is ${taskLane}: ${result.reason}. ${NEXT}`,
+      );
     }
     return allow(result.reason);
   }
