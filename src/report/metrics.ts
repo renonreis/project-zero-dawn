@@ -27,6 +27,10 @@ export type MetricsRow = {
   escapes: number | null;
   outputTokensPerMergedPr: number | null; // all output tokens of the lane / merged agent PRs
   estimatedQuota: { outputTokens: number; usageLimitStops: number };
+  // F4.5.3: mean behaviour choices per merged agent PR, over the PRs whose run has a count.
+  behaviourChoicesPerPr: number | null;
+  choicesPrs: number; // how many merged agent PRs that mean covers
+  parkedRuns: number; // final records that ended in `needs_answers`
 };
 
 export type Metrics = {
@@ -74,19 +78,23 @@ export function computeMetrics(
     finals: FinalRecord[];
     reverts: number;
     escapes: number;
+    behaviour: number; // behaviour choices of the PRs counted in `choicesPrs`
+    choicesPrs: number;
   };
   const buckets = new Map<string, Bucket>();
   const bucket = (repo: string, lane: ReportLane): Bucket => {
     const key = `${repo}\0${lane}`;
     let b = buckets.get(key);
     if (!b) {
-      b = { prs: 0, finals: [], reverts: 0, escapes: 0 };
+      b = { prs: 0, finals: [], reverts: 0, escapes: 0, behaviour: 0, choicesPrs: 0 };
       buckets.set(key, b);
     }
     return b;
   };
 
   for (const pr of agent) bucket(pr.repo, laneOf(pr)).prs++;
+  const agentKeys = new Set(agent.map((p) => `${p.repo}#${p.number}`));
+  const choiceOf = new Map<string, { key: string; behaviour: number }>();
 
   for (const raw of records) {
     const record = toFinal(raw);
@@ -99,6 +107,22 @@ export function computeMetrics(
         ? record.lane
         : "unknown";
     bucket(ref?.repo ?? defaultRepo, lane).finals.push(record);
+    // Only GAIA runs have a final record, so a PR opened by hand has no count. The latest run
+    // of a PR is the one that counts, and only for a PR that merged as an agent PR in the window.
+    if (record.choices && matched && agentKeys.has(`${matched.repo}#${matched.number}`)) {
+      choiceOf.set(`${matched.repo}#${matched.number}`, {
+        key: `${ref?.repo ?? defaultRepo}\0${lane}`,
+        behaviour: record.choices.behaviour,
+      });
+    }
+  }
+
+  for (const c of choiceOf.values()) {
+    const b = buckets.get(c.key);
+    if (b) {
+      b.behaviour += c.behaviour;
+      b.choicesPrs++;
+    }
   }
 
   if (incidents.ok) {
@@ -128,6 +152,9 @@ export function computeMetrics(
       reverts: incidents.ok ? b.reverts : null,
       escapes: incidents.ok ? b.escapes : null,
       outputTokensPerMergedPr: ratio(outputTokens, b.prs),
+      behaviourChoicesPerPr: ratio(b.behaviour, b.choicesPrs),
+      choicesPrs: b.choicesPrs,
+      parkedRuns: b.finals.filter((r) => r.outcome === "needs_answers").length,
       estimatedQuota: {
         outputTokens,
         usageLimitStops: b.finals.filter((r) => r.outcome === "usage_limit").length,
@@ -187,6 +214,22 @@ export function renderMarkdown(m: Metrics): string {
       );
     }
     lines.push("");
+  }
+  if (m.rows.length > 0) {
+    lines.push(
+      "| Repo | Lane | Behaviour choices per merged PR | PRs covered | Parked runs |",
+      "|------|------|---------------------------------|-------------|-------------|",
+    );
+    for (const r of m.rows) {
+      lines.push(
+        `| ${r.repo} | ${r.lane} | ${cell(r.behaviourChoicesPerPr)} | ${r.choicesPrs} | ${r.parkedRuns} |`,
+      );
+    }
+    lines.push(
+      "",
+      'Behaviour choices are those a GAIA run made that the task did not ask for. Only GAIA runs have a final record, so a PR opened by hand is not counted, and a merged PR whose run has no count is left out of "PRs covered". A parked run ended in `needs_answers`.',
+      "",
+    );
   }
   lines.push(
     "The quota figure is an estimate: the Pro plan exposes no quota number, so it is the total output tokens plus the count of usage-limit stops.",

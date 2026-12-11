@@ -27,7 +27,12 @@ export type Plan = {
   guards?: Guard[];
   edgeCases?: EdgeCases;
 };
-export type Summary = { summary: string; openQuestions: Question[] };
+// F4.5.3: a choice the model made that the task did not ask for. The model sorts it; code
+// decides where each kind goes.
+export type Choice = { kind: "implementation" | "behaviour"; text: string };
+export const MAX_CHOICES = 30;
+export const MAX_CHOICE_TEXT = 300;
+export type Summary = { summary: string; openQuestions: Question[]; choices: Choice[] };
 export type StageOutput = Summary | Plan;
 
 // What `parseStageOutput` knows besides the message: the rules of the spec, for the plan.
@@ -147,6 +152,45 @@ export function parseQuestions(
   return readQuestions(parsed.value, direction);
 }
 
+// The `choices` list of a develop or test final message. A missing list, a list that is
+// too long, an entry that is not { kind, text } with a known kind and a non-empty text of at
+// most 300 characters: all malformed, the whole list. Nothing is cut or guessed.
+export function readChoices(
+  v: Record<string, unknown>,
+): { ok: true; list: Choice[] } | { ok: false; reason: string } {
+  const list = v.choices;
+  const bad = (reason: string) => ({ ok: false as const, reason });
+  if (list === undefined) return bad("choices: required (use [] for none)");
+  if (!Array.isArray(list)) return bad("choices: a list");
+  if (list.length > MAX_CHOICES) return bad(`choices: at most ${MAX_CHOICES} items`);
+  const out: Choice[] = [];
+  for (const [i, c] of list.entries()) {
+    const r =
+      typeof c === "object" && c !== null && !Array.isArray(c)
+        ? (c as Record<string, unknown>)
+        : {};
+    if (r.kind !== "implementation" && r.kind !== "behaviour") {
+      return bad(`choices[${i}].kind: "implementation" or "behaviour"`);
+    }
+    if (!text(r.text, MAX_CHOICE_TEXT)) {
+      return bad(`choices[${i}].text: a non-empty string of at most ${MAX_CHOICE_TEXT} characters`);
+    }
+    out.push({ kind: r.kind, text: r.text });
+  }
+  return { ok: true, list: out };
+}
+
+// Choices add up across visits: a repeat (same kind and text) is dropped, and the first 30
+// are kept.
+export function mergeChoices(have: readonly Choice[], more: readonly Choice[]): Choice[] {
+  const out = [...have];
+  for (const c of more) {
+    if (out.length >= MAX_CHOICES) break;
+    if (!out.some((x) => x.kind === c.kind && x.text === c.text)) out.push(c);
+  }
+  return out;
+}
+
 function validateSummary(
   v: Record<string, unknown>,
   stage: StageName,
@@ -157,12 +201,18 @@ function validateSummary(
   const asks =
     stage === "scope" ? readQuestions(v, ctx.direction ?? DIRECTION_REQUIRED) : undefined;
   if (asks?.kind === "unreadable") errors.push(asks.reason);
+  // Choices are not questions: a bad list is the usual stage retry, never a park. While the
+  // flag is off, a missing or bad list reads as empty, as before the field existed.
+  const direction = ctx.direction ?? DIRECTION_REQUIRED;
+  const picked = stage === "develop" || stage === "test" ? readChoices(v) : undefined;
+  if (picked && !picked.ok && direction) errors.push(picked.reason);
   if (errors.length > 0 || !text(v.summary, 1000)) return { ok: false, errors };
   return {
     ok: true,
     value: {
       summary: v.summary,
       openQuestions: asks?.kind === "questions" ? asks.list : [],
+      choices: picked?.ok ? picked.list : [],
     },
   };
 }
