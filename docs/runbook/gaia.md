@@ -130,7 +130,7 @@ After the level reaches 3, a yellow PR clears alone only when every required `re
 
 `develop` and `test` end with `{"summary", "choices": [{"kind": "implementation" | "behaviour", "text"}]}`: at most 30, each text at most 300 characters, `[]` when none. A missing or malformed list is the usual stage retry (not a park, because a choice is not a question). Choices add up over the run, and a repeat of the same kind and text is dropped. The PR body's TL;DR has a line `Escolhas de comportamento (não pedidas): <n> (implementação: <m>)` followed by the behaviour choices, or `nenhuma`; the implementation choices are in a section of the body. Each text is cut to one line and printed as inline code, so it cannot add a link, a comment or a line that other tools read. The final record has `choices: {"implementation", "behaviour"}`. A count never blocks anything; `report metrics` shows the mean per merged PR.
 
-Worktrees are removed after `pr_opened` and `needs_answers`. For every other outcome the worktree stays so you can inspect it. Its path is in the final log record.
+Worktrees are removed after `pr_opened` and `needs_answers`. For every other outcome the worktree stays so you can inspect it. Its path is in the final log record. The next run of the same task renames that run's branch to `<branch>-<old run's time>` (or `<branch>-<short commit>` when no worktree holds it), so the old worktree stays as it was. It does this only when the branch is not on origin. A branch that is on origin, or an origin that cannot be read, stops the run before anything changes. Delete old worktrees with `git worktree remove <path>` and their branches with `git branch -D <name>` when you are done.
 
 ## Logs
 
