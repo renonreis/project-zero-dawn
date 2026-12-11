@@ -59,7 +59,18 @@ export type Fixture = { id: string; pin: string; expect: Expect; spec?: string }
 export type FixtureFile = { fixture: Fixture; patch: string };
 
 export type Counts = { found: number; bugs: number; falseBlocks: number; clean: number };
-export type ReviewBaseline = { version: 1; reviewers: Record<Reviewer, Counts> };
+export type Outcome = "found" | "missed" | "clean" | "false-block";
+const OUTCOMES: readonly string[] = ["found", "missed", "clean", "false-block"];
+// What each reviewer did on each fixture in the run that made the baseline.
+export type FixtureRecord = Record<string, Record<Reviewer, Outcome>>;
+export type ReviewBaseline = {
+  version: 1;
+  reviewers: Record<Reviewer, Counts>;
+  // Optional. Without it no result is confirmed by a rerun. `fixturesProblem` is set when the
+  // field is there but invalid; the run then ends as `no-baseline`.
+  fixtures?: FixtureRecord;
+  fixturesProblem?: string;
+};
 export type ReviewVerdict = "ok" | "regression" | "no-baseline";
 export type ReviewComparison = {
   reviewer: Reviewer;
@@ -71,9 +82,12 @@ export type FixtureScore = {
   fixture: string;
   reviewer: Reviewer;
   kind: "bug" | "clean";
-  // bug: "found" or "missed"; clean: "clean" or "false-block"
-  outcome: "found" | "missed" | "clean" | "false-block";
-  why: string;
+  // What counts: the first run's result, unless a rerun disagreed with it, and then the
+  // baseline's result.
+  outcome: Outcome;
+  first: Outcome;
+  rerun?: Outcome; // only when the first result differed from the baseline's
+  why: string; // of the first run
 };
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -201,7 +215,83 @@ export function parseReviewBaseline(
     }
     reviewers[r] = { found: m.found, bugs: m.bugs, falseBlocks: m.falseBlocks, clean: m.clean };
   }
-  return { ok: true, value: { version: 1, reviewers } };
+  const out: ReviewBaseline = { version: 1, reviewers };
+  if (data.fixtures !== undefined) {
+    const record = parseFixtureRecord(data.fixtures, reviewers);
+    if (record.ok) out.fixtures = record.value;
+    else out.fixturesProblem = record.error;
+  }
+  return { ok: true, value: out };
+}
+
+const kindOf = (o: Outcome): "bug" | "clean" => (o === "found" || o === "missed" ? "bug" : "clean");
+
+// The per-fixture record, strictly: known reviewers, known results, one kind per fixture, and
+// totals that agree with the counts above it.
+function parseFixtureRecord(
+  v: unknown,
+  reviewers: Record<Reviewer, Counts>,
+): { ok: true; value: FixtureRecord } | { ok: false; error: string } {
+  const bad = (error: string) => ({ ok: false as const, error });
+  if (!isRecord(v) || Object.keys(v).length === 0) return bad("fixtures: a non-empty object");
+  const value: FixtureRecord = {};
+  for (const [id, entry] of Object.entries(v)) {
+    if (!FIXTURE_ID.test(id)) return bad(`fixtures: "${id}" is not a fixture id`);
+    if (!isRecord(entry) || Object.keys(entry).sort().join() !== [...REVIEWERS].sort().join()) {
+      return bad(`fixtures.${id}: one result for each of ${REVIEWERS.join(" and ")}`);
+    }
+    const row = {} as Record<Reviewer, Outcome>;
+    for (const r of REVIEWERS) {
+      const o = entry[r];
+      if (typeof o !== "string" || !OUTCOMES.includes(o)) {
+        return bad(`fixtures.${id}.${r}: one of ${OUTCOMES.join(", ")}`);
+      }
+      row[r] = o as Outcome;
+    }
+    if (kindOf(row.opus) !== kindOf(row.sonnet)) {
+      return bad(`fixtures.${id}: the two reviewers' results are for different kinds of fixture`);
+    }
+    value[id] = row;
+  }
+  for (const r of REVIEWERS) {
+    const rows = Object.values(value).map((row) => row[r]);
+    const n = (o: Outcome) => rows.filter((x) => x === o).length;
+    const c = reviewers[r];
+    if (
+      n("found") !== c.found ||
+      n("found") + n("missed") !== c.bugs ||
+      n("false-block") !== c.falseBlocks ||
+      n("clean") + n("false-block") !== c.clean
+    ) {
+      return bad(`fixtures: the results of ${r} do not add up to its counts`);
+    }
+  }
+  return { ok: true, value };
+}
+
+// A per-fixture record that does not fit the fixtures of main fails closed.
+export function fixtureRecordProblem(
+  baseline: ReviewBaseline | undefined,
+  fixtures: readonly Fixture[],
+): string | undefined {
+  if (baseline === undefined) return undefined;
+  if (baseline.fixturesProblem !== undefined) {
+    return `the per-fixture baseline record is invalid (${baseline.fixturesProblem})`;
+  }
+  const record = baseline.fixtures;
+  if (record === undefined) return undefined;
+  for (const f of fixtures) {
+    const row = record[f.id];
+    if (row === undefined) return `the per-fixture baseline record has no entry for ${f.id}`;
+    if (kindOf(row.opus) !== f.expect.kind) {
+      return `the per-fixture baseline record has the wrong kind for ${f.id}`;
+    }
+  }
+  const known = new Set(fixtures.map((f) => f.id));
+  const extra = Object.keys(record).find((id) => !known.has(id));
+  if (extra !== undefined)
+    return `the per-fixture baseline record names ${extra}, which is not a fixture`;
+  return undefined;
 }
 
 // ---- scoring and comparing (pure) ----
@@ -225,6 +315,15 @@ export function scoreFixture(
   reviewer: Reviewer,
   got: Exclude<SessionResult, { kind: "usage_limit" }>,
 ): FixtureScore {
+  const scored = scoreOnce(fixture, reviewer, got);
+  return { ...scored, first: scored.outcome };
+}
+
+function scoreOnce(
+  fixture: Fixture,
+  reviewer: Reviewer,
+  got: Exclude<SessionResult, { kind: "usage_limit" }>,
+): Omit<FixtureScore, "first"> {
   const base = { fixture: fixture.id, reviewer };
   const expect = fixture.expect;
   const bad =
@@ -316,14 +415,30 @@ export function describeReviewSuite(comparisons: readonly ReviewComparison[]): s
     .join(", ")}`;
 }
 
-export function reviewBaselineOf(counts: Record<Reviewer, Counts>): ReviewBaseline {
-  return {
+// With `scores` (a run with no reruns) the baseline also records every result.
+export function reviewBaselineOf(
+  counts: Record<Reviewer, Counts>,
+  scores?: readonly FixtureScore[],
+): ReviewBaseline {
+  const out: ReviewBaseline = {
     version: 1,
     reviewers: {
       opus: { ...counts.opus },
       sonnet: { ...counts.sonnet },
     },
   };
+  if (scores !== undefined && scores.length > 0) {
+    const fixtures: FixtureRecord = {};
+    for (const id of [...new Set(scores.map((s) => s.fixture))].sort()) {
+      const of = (r: Reviewer) => scores.find((s) => s.fixture === id && s.reviewer === r)?.outcome;
+      const opus = of("opus");
+      const sonnet = of("sonnet");
+      if (opus === undefined || sonnet === undefined) continue;
+      fixtures[id] = { opus, sonnet };
+    }
+    out.fixtures = fixtures;
+  }
+  return out;
 }
 
 // ---- path selection (pure) ----
@@ -567,17 +682,31 @@ export type ReviewSuiteRun = {
   state: "success" | "failure";
   baselineMissing: boolean;
   outputTokens: number;
+  // Sessions run again to confirm a result that differed from the baseline's.
+  reruns: number;
+  // Why nothing was confirmed by a rerun, when that is so. Shown in the report.
+  rerunNote: string | undefined;
 };
 
 // Reviews every fixture with both reviewers. `candidate` is the control copy. Throws on a
 // broken fixture, a missing prompt or policy, or a usage limit: no result, fail closed.
+//
+// A result that differs from the baseline's per-fixture result is run once more and counts
+// only when the second run agrees with the first; otherwise the baseline's result counts.
+// That makes one lucky or unlucky session unable to move the verdict. No per-fixture record,
+// or `reruns: false` (a baseline run), means no reruns.
 export async function runReviewSuite(
   deps: ReviewEvalDeps,
   paths: Paths,
   candidate: string,
+  options: { reruns: boolean } = { reruns: true },
 ): Promise<ReviewSuiteRun> {
   const { flow } = deps;
   const { fixtures, baseline } = readReviewSuite(flow.exec, paths.repo);
+  const recordProblem = fixtureRecordProblem(
+    baseline,
+    fixtures.map((f) => f.fixture),
+  );
   const policyFile = `${candidate}/policy/risk.json`;
   const policy = parsePolicy(flow.exists(policyFile) ? flow.readFile(policyFile) : "");
   const control = flow.readFile(`${candidate}/${REVIEW_PROMPT}`);
@@ -593,6 +722,20 @@ export async function runReviewSuite(
   const trees: string[] = [];
   const scores: FixtureScore[] = [];
   let outputTokens = 0;
+  let reruns = 0;
+  const known =
+    options.reruns && recordProblem === undefined && baseline?.fixtures !== undefined
+      ? baseline.fixtures
+      : undefined;
+  const rerunNote = !options.reruns
+    ? "A baseline run: no reruns."
+    : recordProblem !== undefined
+      ? `No reruns: ${recordProblem}.`
+      : baseline === undefined
+        ? "No reruns: there is no baseline."
+        : known === undefined
+          ? "No reruns: the baseline has no per-fixture record, so no result is confirmed."
+          : undefined;
   try {
     // Every fixture is built before the first session, so a broken one costs no quota.
     const prepared: Prepared[] = [];
@@ -600,9 +743,9 @@ export async function runReviewSuite(
       trees.push(`${tmp}/${file.fixture.id}`);
       prepared.push(prepareFixture(deps, paths.repo, tmp, file, policy));
     }
-    for (const [i, p] of prepared.entries()) {
+    const prompts = prepared.map((p, i) => {
       const spec = p.fixture.spec;
-      const prompt = buildReviewPrompt({
+      return buildReviewPrompt({
         control,
         number: 100 + i,
         head: p.head,
@@ -610,27 +753,47 @@ export async function runReviewSuite(
         specs: spec === undefined ? [] : [specBlock(`docs/specs/${p.fixture.id}.md`, spec)],
         diff: p.diff,
       });
-      for (const reviewer of REVIEWERS) {
-        flow.log(`review eval ${p.fixture.id} (${reviewer}): start`);
-        const spent = { output: 0 };
-        const got = await reviewSession({ flow, env: deps.env }, sessionPaths, {
-          fixture: p.fixture.id,
-          pr: 100 + i,
-          head: p.head,
-          reviewer,
-          model: models[reviewer],
-          prompt,
-          tree: p.tree,
-          diffPaths: p.diffPaths,
-          spent,
-          maxOutputTokens: REVIEW_CAPS.outputTokens,
-          wallMinutes: REVIEW_CAPS.wallMinutes,
-        });
-        outputTokens += spent.output;
-        if (got.kind === "usage_limit") {
-          throw new Error("usage limit during the review eval; no result");
-        }
-        scores.push(scoreFixture(p.fixture, reviewer, got));
+    });
+    // One session of one reviewer on one fixture. A usage limit ends the run.
+    const session = async (i: number, reviewer: Reviewer, rerun: boolean) => {
+      const p = prepared[i] as Prepared;
+      flow.log(`review eval ${p.fixture.id} (${reviewer}): ${rerun ? "rerun" : "start"}`);
+      const spent = { output: 0 };
+      const got = await reviewSession({ flow, env: deps.env }, sessionPaths, {
+        fixture: p.fixture.id,
+        rerun,
+        pr: 100 + i,
+        head: p.head,
+        reviewer,
+        model: models[reviewer],
+        prompt: prompts[i] as string,
+        tree: p.tree,
+        diffPaths: p.diffPaths,
+        spent,
+        maxOutputTokens: REVIEW_CAPS.outputTokens,
+        wallMinutes: REVIEW_CAPS.wallMinutes,
+      });
+      outputTokens += spent.output;
+      if (got.kind === "usage_limit") {
+        throw new Error("usage limit during the review eval; no result");
+      }
+      return scoreFixture(p.fixture, reviewer, got);
+    };
+    for (const i of prepared.keys()) {
+      for (const reviewer of REVIEWERS) scores.push(await session(i, reviewer, false));
+    }
+    if (known !== undefined) {
+      for (const [at, first] of scores.entries()) {
+        const before = known[first.fixture]?.[first.reviewer];
+        if (before === undefined || first.outcome === before) continue;
+        const i = prepared.findIndex((p) => p.fixture.id === first.fixture);
+        const again = await session(i, first.reviewer, true);
+        reruns++;
+        scores[at] = {
+          ...first,
+          rerun: again.outcome,
+          outcome: again.outcome === first.outcome ? first.outcome : before,
+        };
       }
     }
   } finally {
@@ -643,7 +806,11 @@ export async function runReviewSuite(
     opus: tally(scores, "opus"),
     sonnet: tally(scores, "sonnet"),
   };
-  const comparisons = compareAll(baseline, counts);
+  const comparisons: ReviewComparison[] = compareAll(baseline, counts).map((c) =>
+    recordProblem === undefined
+      ? c
+      : { ...c, verdict: "no-baseline", reasons: [...c.reasons, recordProblem] },
+  );
   return {
     scores,
     counts,
@@ -651,6 +818,8 @@ export async function runReviewSuite(
     state: reviewSuiteState(comparisons),
     baselineMissing: baseline === undefined,
     outputTokens,
+    reruns,
+    rerunNote,
   };
 }
 
@@ -667,9 +836,14 @@ export function renderReviewReport(run: ReviewSuiteRun): string {
         `| ${c.reviewer} | ${c.counts.found} of ${c.counts.bugs} | ${c.counts.falseBlocks} of ${c.counts.clean} | ${c.verdict} | ${c.reasons.join("; ") || "-"} |`,
     ),
     "",
-    "| Fixture | Reviewer | Result | Why |",
-    "| --- | --- | --- | --- |",
-    ...run.scores.map((s) => `| ${s.fixture} | ${s.reviewer} | ${s.outcome} | ${s.why} |`),
+    "| Fixture | Reviewer | First run | Rerun | Counted | Why |",
+    "| --- | --- | --- | --- | --- | --- |",
+    ...run.scores.map(
+      (s) =>
+        `| ${s.fixture} | ${s.reviewer} | ${s.first} | ${s.rerun ?? "-"} | ${s.outcome} | ${s.why} |`,
+    ),
+    "",
+    run.rerunNote ?? `${run.reruns} session(s) were run again to confirm a changed result.`,
     "",
   ].join("\n");
 }
