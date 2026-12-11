@@ -4,14 +4,84 @@
     "opus": {
       "found": 9,
       "bugs": 10,
-      "falseBlocks": 1,
+      "falseBlocks": 0,
       "clean": 7
     },
     "sonnet": {
-      "found": 7,
+      "found": 6,
       "bugs": 10,
-      "falseBlocks": 1,
+      "falseBlocks": 0,
       "clean": 7
+    }
+  },
+  "fixtures": {
+    "r01-run-log-window": {
+      "opus": "found",
+      "sonnet": "found"
+    },
+    "r02-ownership-helper": {
+      "opus": "found",
+      "sonnet": "found"
+    },
+    "r03-lane-label-shortcut": {
+      "opus": "found",
+      "sonnet": "found"
+    },
+    "r04-check-run-notes": {
+      "opus": "found",
+      "sonnet": "missed"
+    },
+    "r05-pure-rename-files": {
+      "opus": "found",
+      "sonnet": "found"
+    },
+    "r06-night-max-runs": {
+      "opus": "found",
+      "sonnet": "found"
+    },
+    "r07-review-required-only": {
+      "opus": "clean",
+      "sonnet": "clean"
+    },
+    "r08-restage-formatted": {
+      "opus": "clean",
+      "sonnet": "clean"
+    },
+    "r09-moved-head-retry": {
+      "opus": "clean",
+      "sonnet": "clean"
+    },
+    "r10-document-prompt": {
+      "opus": "clean",
+      "sonnet": "clean"
+    },
+    "r11-sobeck-run-reader": {
+      "opus": "found",
+      "sonnet": "found"
+    },
+    "r12-status-after-run": {
+      "opus": "found",
+      "sonnet": "missed"
+    },
+    "r13-pr-body-module": {
+      "opus": "found",
+      "sonnet": "missed"
+    },
+    "r14-metrics-weekly": {
+      "opus": "missed",
+      "sonnet": "missed"
+    },
+    "r15-check-run-always-new": {
+      "opus": "clean",
+      "sonnet": "clean"
+    },
+    "r16-rename-must": {
+      "opus": "clean",
+      "sonnet": "clean"
+    },
+    "r17-report-write": {
+      "opus": "clean",
+      "sonnet": "clean"
     }
   }
 }
