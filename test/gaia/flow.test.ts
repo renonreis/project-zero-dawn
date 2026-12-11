@@ -293,6 +293,8 @@ function flowFake(opts: FlowOpts = {}) {
     const line = `${cmd} ${args.join(" ")}`;
     calls.push(line);
     const ok = (stdout = "") => ({ status: 0, stdout, stderr: "" });
+    // No branch is left from an earlier run, unless a test says so.
+    if (cmd === "git" && args[0] === "show-ref") return { status: 1, stdout: "", stderr: "" };
     if (cmd === "git" && args.includes("--name-status")) {
       const paths = args.includes("HEAD") ? staged : [...new Set([...committed, ...staged])];
       return ok(paths.map((p) => `M\0${p}\0`).join(""));
@@ -991,7 +993,7 @@ function causeFake(
   const logged: string[] = [];
   f.deps.log = (l) => logged.push(l);
   f.deps.exec = (cmd, args, o) => {
-    if (cmd === "git" && args.includes("--verify")) {
+    if (cmd === "git" && args[0] === "rev-parse" && args.includes("--verify")) {
       calls.push(args);
       if (git.throws) throw new Error("boom");
       return git.full === undefined

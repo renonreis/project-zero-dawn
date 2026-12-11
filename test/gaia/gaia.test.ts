@@ -216,6 +216,8 @@ function fake(
   const exec: Exec = (cmd, args) => {
     const line = `${cmd} ${args.join(" ")}`;
     calls.push(line);
+    // No branch is left from an earlier run, unless a test says so.
+    if (cmd === "git" && args[0] === "show-ref") return { status: 1, stdout: "", stderr: "" };
     if (cmd === "git" && args.includes("--name-status"))
       return { status: 0, stdout: opts.diff ?? "M\0docs/glossary.md\0", stderr: "" };
     if (cmd === "git" && args.includes("-U0"))
