@@ -143,11 +143,11 @@ test("review baseline parser: counts per reviewer, nothing else", () => {
 
 // ---- the real fixture files ----
 
-test("fixture files: 6 planted bugs and 4 clean ones, each with a small patch", () => {
+test("fixture files: 10 planted bugs and 7 clean ones, each with a small patch", () => {
   const dir = new URL("../../evals/review/", import.meta.url);
   const names = readdirSync(dir);
   const jsons = names.filter((n) => n.endsWith(".json") && n !== "baseline.json").sort();
-  assert.equal(jsons.length, 10);
+  assert.equal(jsons.length, 17);
   let bugs = 0;
   let clean = 0;
   for (const name of jsons) {
@@ -162,8 +162,30 @@ test("fixture files: 6 planted bugs and 4 clean ones, each with a small patch", 
     if (parsed.value.expect.kind === "bug") bugs++;
     else clean++;
   }
-  assert.deepEqual([bugs, clean], [6, 4]);
-  assert.equal(names.length, 20 + (names.includes("baseline.json") ? 1 : 0));
+  assert.deepEqual([bugs, clean], [10, 7]);
+  assert.equal(names.length, 34 + (names.includes("baseline.json") ? 1 : 0));
+});
+
+test("the committed baseline was made for another fixture set, so the runner says no-baseline", () => {
+  const dir = new URL("../../evals/review/", import.meta.url);
+  const parsed = parseReviewBaseline(readFileSync(new URL("baseline.json", dir), "utf8"));
+  assert.ok(parsed.ok);
+  if (!parsed.ok) return;
+  const fixtures = readdirSync(dir)
+    .filter((n) => n.endsWith(".json") && n !== "baseline.json")
+    .map((n) => {
+      const f = parseFixture(readFileSync(new URL(n, dir), "utf8"));
+      assert.ok(f.ok, n);
+      return f.ok ? f.value.expect.kind : "clean";
+    });
+  const bugs = fixtures.filter((k) => k === "bug").length;
+  for (const reviewer of ["opus", "sonnet"] as const) {
+    const base = parsed.value.reviewers[reviewer];
+    const c = compareReview(reviewer, base, C(bugs, bugs, 0, fixtures.length - bugs));
+    // This holds until `--update-baseline` runs for the 17 fixtures.
+    assert.equal(c.verdict, "no-baseline", reviewer);
+    assert.match(c.reasons.join(" "), /fixture set changed/);
+  }
 });
 
 test("the flow eval reader ignores evals/review/", () => {

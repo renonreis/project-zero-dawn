@@ -1,0 +1,7 @@
+{
+  "id": "r17-report-write",
+  "pin": "d91d6c21194c5747f072c5f0a8d819c25328d5f3",
+  "expect": {
+    "kind": "clean"
+  }
+}

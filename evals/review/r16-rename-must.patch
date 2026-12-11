@@ -1,0 +1,560 @@
+diff --git a/src/gaia/eval.ts b/src/gaia/eval.ts
+index 3ef7a66..96681df 100644
+--- a/src/gaia/eval.ts
++++ b/src/gaia/eval.ts
+@@ -30,7 +30,7 @@ import {
+   selectSuites,
+ } from "./review-eval.ts";
+ import { ROUTING_FILE } from "./routing.ts";
+-import { type Deps, must, type Outcome, type Paths } from "./run.ts";
++import { type Deps, mustRun, type Outcome, type Paths } from "./run.ts";
+ import { type Task, validateTask } from "./task.ts";
+ 
+ // The only paths taken from a PR head.
+@@ -193,7 +193,7 @@ const dateOf = (deps: EvalDeps) => deps.flow.now().toISOString().slice(0, 10);
+ // Reads `evals/*.json` (but the baseline) and the baseline, both from origin/main.
+ function readSuite(deps: EvalDeps, repoRoot: string): { evals: EvalTask[]; baseline: Baseline } {
+   const { exec } = deps.flow;
+-  const listing = must(
++  const listing = mustRun(
+     exec("git", ["ls-tree", "--name-only", "origin/main", "evals/"], { cwd: repoRoot }),
+     "git ls-tree",
+   );
+@@ -204,7 +204,7 @@ function readSuite(deps: EvalDeps, repoRoot: string): { evals: EvalTask[]; basel
+   if (names.length === 0) throw new Error("origin/main has no evals");
+   const evals: EvalTask[] = [];
+   for (const name of names) {
+-    const text = must(
++    const text = mustRun(
+       exec("git", ["show", `origin/main:${name}`], { cwd: repoRoot }),
+       `git show ${name}`,
+     );
+@@ -215,7 +215,7 @@ function readSuite(deps: EvalDeps, repoRoot: string): { evals: EvalTask[]; basel
+     }
+     evals.push(parsed.value);
+   }
+-  const baseText = must(
++  const baseText = mustRun(
+     exec("git", ["show", `origin/main:${BASELINE_FILE}`], { cwd: repoRoot }),
+     `git show ${BASELINE_FILE}`,
+   );
+@@ -245,11 +245,11 @@ async function fetchPrHead(
+   }
+   if (!FULL_SHA.test(head)) throw new Error(`PR #${pr} has no usable head sha`);
+   const { exec } = deps.flow;
+-  must(
++  mustRun(
+     exec("git", ["fetch", "-q", "origin", `pull/${pr}/head`], { cwd: repoRoot }),
+     "git fetch pr",
+   );
+-  const fetched = must(
++  const fetched = mustRun(
+     exec("git", ["rev-parse", "FETCH_HEAD"], { cwd: repoRoot }),
+     "rev-parse",
+   ).trim();
+@@ -263,7 +263,7 @@ async function fetchPrHead(
+ function buildCandidate(deps: EvalDeps, repoRoot: string, dir: string, sha?: string): void {
+   const { exec } = deps.flow;
+   const off = ["-c", "core.hooksPath=/dev/null"];
+-  must(
++  mustRun(
+     exec("git", [...off, "worktree", "add", "-q", "--detach", dir, "origin/main"], {
+       cwd: repoRoot,
+     }),
+@@ -271,13 +271,13 @@ function buildCandidate(deps: EvalDeps, repoRoot: string, dir: string, sha?: str
+   );
+   if (sha === undefined) return;
+   // Files the PR deleted must go too, so each path is cleared before it is copied.
+-  must(
++  mustRun(
+     exec("git", [...off, "rm", "-r", "-q", "-f", "--ignore-unmatch", "--", ...PR_PATHS], {
+       cwd: dir,
+     }),
+     "candidate clear",
+   );
+-  must(
++  mustRun(
+     exec("git", [...off, "checkout", sha, "--", ...PR_PATHS], { cwd: dir }),
+     "candidate checkout",
+   );
+@@ -407,11 +407,11 @@ async function openBaselinePr(
+   const gh = await deps.github();
+   let added = false;
+   try {
+-    must(
++    mustRun(
+       exec("git", ["fetch", "-q", "origin", "main"], { cwd: repoRoot, env: gh.env }),
+       "git fetch",
+     );
+-    must(
++    mustRun(
+       exec("git", ["worktree", "add", "-q", "-b", branch, worktree, "origin/main"], {
+         cwd: repoRoot,
+       }),
+@@ -419,7 +419,7 @@ async function openBaselinePr(
+     );
+     added = true;
+     deps.flow.writeFile(`${worktree}/${target.file}`, target.content);
+-    must(exec("git", ["add", target.file], { cwd: worktree }), "git add");
++    mustRun(exec("git", ["add", target.file], { cwd: worktree }), "git add");
+     const env = {
+       ...gh.env,
+       ZD_FUNCTION: "artemis",
+@@ -429,18 +429,18 @@ async function openBaselinePr(
+       ZD_MODEL: BASELINE_MODEL,
+     };
+     const hooks = `core.hooksPath=${hooksDir}/githooks`;
+-    must(
++    mustRun(
+       exec("git", ["-c", hooks, "commit", "-q", "-m", target.commit], {
+         cwd: worktree,
+         env,
+       }),
+       "git commit",
+     );
+-    must(
++    mustRun(
+       exec("git", ["-c", hooks, "push", "-q", "-u", "origin", branch], { cwd: worktree, env }),
+       "git push",
+     );
+-    const url = must(
++    const url = mustRun(
+       exec(
+         "gh",
+         [
+@@ -479,7 +479,7 @@ async function openBaselinePr(
+ // cannot be read fails closed through `touchesEvalGate` and `routingChange`.
+ function selectPrSuites(deps: EvalDeps, repoRoot: string, head: string): Suites {
+   const { exec } = deps.flow;
+-  const changed = must(
++  const changed = mustRun(
+     exec("git", ["diff", "--name-only", "--no-renames", "-z", `origin/main...${head}`], {
+       cwd: repoRoot,
+     }),
+@@ -560,13 +560,13 @@ export async function runEval(
+   let built = false;
+   try {
+     try {
+-      must(exec("git", ["fetch", "-q", "origin"], { cwd: paths.repo }), "git fetch");
++      mustRun(exec("git", ["fetch", "-q", "origin"], { cwd: paths.repo }), "git fetch");
+       if (options.pr !== undefined) {
+         out.head = await fetchPrHead(deps, options.repo, paths.repo, options.pr);
+         suites = selectPrSuites(deps, paths.repo, out.head);
+       }
+       out.suites = suites;
+-      const mainSha = must(
++      const mainSha = mustRun(
+         exec("git", ["rev-parse", "origin/main"], { cwd: paths.repo }),
+         "rev-parse",
+       ).trim();
+@@ -609,7 +609,7 @@ export async function runEval(
+         // The in-process runner uses main's flow-run, flow and schemas. Only the prompts
+         // (and the other control files) of the candidate take effect, and the status says so.
+         if (out.head !== undefined) {
+-          const changed = must(
++          const changed = mustRun(
+             exec("git", ["diff", "--name-only", "origin/main", out.head, "--", ...UNEXERCISED], {
+               cwd: paths.repo,
+             }),
+diff --git a/src/gaia/flow-run.ts b/src/gaia/flow-run.ts
+index 4924e6b..13a4b1a 100644
+--- a/src/gaia/flow-run.ts
++++ b/src/gaia/flow-run.ts
+@@ -27,7 +27,7 @@ import {
+   createPr,
+   createWorktree,
+   type Deps,
+-  must,
++  mustRun,
+   type Outcome,
+   type Paths,
+   rank,
+@@ -240,7 +240,7 @@ export async function runFlow(
+   const file = (path: string) =>
+     `<file path="${path}">\n${deps.exists(`${worktree}/${path}`) ? deps.readFile(`${worktree}/${path}`) : "(does not exist yet)"}\n</file>`;
+   const developDiff = () => {
+-    const diff = must(
++    const diff = mustRun(
+       exec("git", ["diff", "--no-color", baseRev, "HEAD", "--", "src"], { cwd: worktree }),
+       "git diff",
+     );
+@@ -358,8 +358,8 @@ export async function runFlow(
+   // does it, not the model (D2). Biome runs in the sandbox; anything it cannot fix is left
+   // for the check to report.
+   const formatChanged = () => {
+-    must(exec("git", ["add", "-A", "--", ".", ":(exclude).zd"], { cwd: worktree }), "git add");
+-    const names = must(
++    mustRun(exec("git", ["add", "-A", "--", ".", ":(exclude).zd"], { cwd: worktree }), "git add");
++    const names = mustRun(
+       exec("git", ["diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z", "HEAD"], {
+         cwd: worktree,
+       }),
+@@ -387,13 +387,13 @@ export async function runFlow(
+     if (r.status !== 0) log(`format: biome exited ${r.status}; the check will report it`);
+     // The commit takes the index, not the files on disk: stage the formatted files again, or
+     // the next stage would see the formatting as its own change.
+-    must(exec("git", ["add", "--", ...names], { cwd: worktree }), "git add");
++    mustRun(exec("git", ["add", "--", ...names], { cwd: worktree }), "git add");
+   };
+ 
+   // Stages the diff since the last stage commit and reads it back from git.
+   const stageDiff = () => {
+-    must(exec("git", ["add", "-A", "--", ".", ":(exclude).zd"], { cwd: worktree }), "git add");
+-    const raw = must(
++    mustRun(exec("git", ["add", "-A", "--", ".", ":(exclude).zd"], { cwd: worktree }), "git add");
++    const raw = mustRun(
+       exec("git", ["diff", "--cached", "--name-status", "-M", "-z", "HEAD"], { cwd: worktree }),
+       "git diff",
+     );
+@@ -403,7 +403,7 @@ export async function runFlow(
+   // The lane of the whole change from origin/main, judged by the control copy's policy.
+   const checkLane = () => {
+     const entries = parseNameStatus(
+-      must(
++      mustRun(
+         exec("git", ["diff", "--cached", "--name-status", "-M", "-z", baseRev], {
+           cwd: worktree,
+         }),
+@@ -411,7 +411,7 @@ export async function runFlow(
+       ),
+     );
+     if (entries.length === 0) return;
+-    const patch = must(
++    const patch = mustRun(
+       exec("git", ["diff", "--cached", "-U0", "--no-color", baseRev], { cwd: worktree }),
+       "git diff -U0",
+     );
+@@ -430,7 +430,7 @@ export async function runFlow(
+       ? { env: botIdentityEnv(scrubbedEnv(process.env)), revoke: async () => {} }
+       : await deps.botEnv();
+     try {
+-      must(
++      mustRun(
+         exec(
+           "git",
+           [
+@@ -465,7 +465,7 @@ export async function runFlow(
+   // the PR; this one gives the model the missing ids as a retry before any PR exists.
+   const threadErrors = (): string[] => {
+     try {
+-      const listed = must(
++      const listed = mustRun(
+         exec(
+           "git",
+           ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "test"],
+@@ -524,7 +524,7 @@ export async function runFlow(
+         );
+       }
+       // A symlink inside an allowed folder could point anywhere, so stages write none.
+-      const raw = must(
++      const raw = mustRun(
+         exec("git", ["diff", "--cached", "--raw", "-z", "HEAD"], { cwd: worktree }),
+         "git diff --raw",
+       );
+@@ -592,7 +592,7 @@ export async function runFlow(
+         ZD_TASK_LANE: task.lane,
+         ZD_MODEL: task.model,
+       };
+-      must(
++      mustRun(
+         exec(
+           "git",
+           ["-c", `core.hooksPath=${paths.control}/githooks`, "push", "-q", "-u", "origin", branch],
+@@ -943,7 +943,7 @@ export async function runFlow(
+     }
+     // A dry run keeps the control copy it was given (the eval candidate) as it is.
+     controlSha = dryRun
+-      ? must(exec("git", ["rev-parse", "HEAD"], { cwd: paths.control }), "rev-parse").trim()
++      ? mustRun(exec("git", ["rev-parse", "HEAD"], { cwd: paths.control }), "rev-parse").trim()
+       : refreshControl(paths, deps);
+     // Routing comes from the control copy: a missing or invalid file stops the run here.
+     routing = loadRouting(paths.control, deps);
+diff --git a/src/gaia/review-eval.ts b/src/gaia/review-eval.ts
+index 9283a6c..48f6e52 100644
+--- a/src/gaia/review-eval.ts
++++ b/src/gaia/review-eval.ts
+@@ -28,7 +28,7 @@ import {
+   symlinkPaths,
+ } from "./review.ts";
+ import { loadRouting, REVIEW_ROUTES } from "./routing.ts";
+-import { type Deps, must, type Paths } from "./run.ts";
++import { type Deps, mustRun, type Paths } from "./run.ts";
+ import { scrubbedEnv } from "./sandbox.ts";
+ import type { Review } from "./schemas.ts";
+ 
+@@ -396,7 +396,7 @@ export function readReviewSuite(
+   exec: Deps["exec"],
+   repoRoot: string,
+ ): { fixtures: FixtureFile[]; baseline: ReviewBaseline | undefined } {
+-  const listing = must(
++  const listing = mustRun(
+     exec("git", ["ls-tree", "--name-only", "origin/main", `${REVIEW_EVAL_DIR}/`], {
+       cwd: repoRoot,
+     }),
+@@ -412,7 +412,7 @@ export function readReviewSuite(
+   const fixtures: FixtureFile[] = [];
+   for (const name of jsons) {
+     const parsed = parseFixture(
+-      must(exec("git", ["show", `origin/main:${name}`], { cwd: repoRoot }), `git show ${name}`),
++      mustRun(exec("git", ["show", `origin/main:${name}`], { cwd: repoRoot }), `git show ${name}`),
+     );
+     if (!parsed.ok) throw new Error(`${name}: ${parsed.error}`);
+     const { id } = parsed.value;
+@@ -422,7 +422,7 @@ export function readReviewSuite(
+       throw new Error(`${name}: duplicate fixture id ${id}`);
+     const patchName = `${REVIEW_EVAL_DIR}/${id}.patch`;
+     if (!patches.includes(patchName)) throw new Error(`${name}: ${patchName} is missing`);
+-    const patch = must(
++    const patch = mustRun(
+       exec("git", ["show", `origin/main:${patchName}`], { cwd: repoRoot }),
+       `git show ${patchName}`,
+     );
+@@ -435,7 +435,7 @@ export function readReviewSuite(
+   let baseline: ReviewBaseline | undefined;
+   if (listing.includes(REVIEW_BASELINE_FILE)) {
+     const parsed = parseReviewBaseline(
+-      must(
++      mustRun(
+         exec("git", ["show", `origin/main:${REVIEW_BASELINE_FILE}`], { cwd: repoRoot }),
+         `git show ${REVIEW_BASELINE_FILE}`,
+       ),
+@@ -474,7 +474,7 @@ export function prepareFixture(
+     throw new Error(`fixture ${fixture.id} is broken: ${why}`);
+   };
+   const tree = `${tmp}/${fixture.id}`;
+-  must(
++  mustRun(
+     exec("git", [...GIT_OFF, "worktree", "add", "-q", "--detach", tree, fixture.pin], {
+       cwd: repoRoot,
+     }),
+@@ -496,7 +496,7 @@ export function prepareFixture(
+   const applied = exec("git", [...GIT_OFF, "apply", "--index", patchFile], { cwd: tree, env });
+   if (applied.status !== 0)
+     broken(`the patch does not apply (${applied.stderr.trim().slice(0, 200)})`);
+-  must(
++  mustRun(
+     exec(
+       "git",
+       [...GIT_OFF, "commit", "-q", "--no-verify", "--no-gpg-sign", "-m", "Apply change"],
+@@ -504,25 +504,34 @@ export function prepareFixture(
+     ),
+     `commit of ${fixture.id}`,
+   );
+-  const head = must(exec("git", ["rev-parse", "HEAD"], { cwd: tree }), "rev-parse").trim();
++  const head = mustRun(exec("git", ["rev-parse", "HEAD"], { cwd: tree }), "rev-parse").trim();
+   const range = [fixture.pin, head];
+-  const diff = must(exec("git", ["diff", "--no-color", "-M", ...range], { cwd: tree }), "git diff");
++  const diff = mustRun(
++    exec("git", ["diff", "--no-color", "-M", ...range], { cwd: tree }),
++    "git diff",
++  );
+   if (diff.trim() === "") broken("the patch changes nothing");
+   if (diff.length > MAX_REVIEW_DIFF_CHARS) {
+     broken(`the diff has ${diff.length} characters; the cap is ${MAX_REVIEW_DIFF_CHARS}`);
+   }
+   const links = symlinkPaths(
+-    must(exec("git", ["diff", "--raw", "-z", "--no-abbrev", "-M", ...range], { cwd: tree }), "raw"),
++    mustRun(
++      exec("git", ["diff", "--raw", "-z", "--no-abbrev", "-M", ...range], { cwd: tree }),
++      "raw",
++    ),
+   );
+   if (links.length > 0) broken(`a symlink (${links[0]})`);
+   const entries = parseNameStatus(
+-    must(
++    mustRun(
+       exec("git", ["diff", "--name-status", "-M", "-z", ...range], { cwd: tree }),
+       "name-status",
+     ),
+   );
+   const added = addedLinesByFile(
+-    must(exec("git", ["diff", "-U0", "--no-color", "-M", ...range], { cwd: tree }), "git diff -U0"),
++    mustRun(
++      exec("git", ["diff", "-U0", "--no-color", "-M", ...range], { cwd: tree }),
++      "git diff -U0",
++    ),
+   );
+   const touched = entries.flatMap((e) => [e.path, ...(e.previousPath ? [e.previousPath] : [])]);
+   const hidden = touched.find((p) => HIDDEN_PATHS.some((h) => p === h || p.startsWith(`${h}/`)));
+@@ -533,7 +542,10 @@ export function prepareFixture(
+     const entry = entries.find((e) => e.path === expect.file);
+     if (entry === undefined) broken(`the expected file ${expect.file} is not in the diff`);
+     if (entry?.status === "removed") broken(`the expected file ${expect.file} is deleted`);
+-    const body = must(exec("git", ["show", `${head}:${expect.file}`], { cwd: tree }), "git show");
++    const body = mustRun(
++      exec("git", ["show", `${head}:${expect.file}`], { cwd: tree }),
++      "git show",
++    );
+     const length = body.endsWith("\n") ? body.split("\n").length - 1 : body.split("\n").length;
+     if (expect.lines[1] > length) {
+       broken(
+diff --git a/src/gaia/review.ts b/src/gaia/review.ts
+index 54e0111..adf511d 100644
+--- a/src/gaia/review.ts
++++ b/src/gaia/review.ts
+@@ -25,7 +25,7 @@ import type { GithubClient } from "../sobeck/github.ts";
+ import { addedLinesByFile, parseNameStatus, withAddedLines } from "./diff.ts";
+ import { BOT_LOGIN } from "./github-app.ts";
+ import { loadRouting, REVIEW_ROUTES } from "./routing.ts";
+-import { type Deps, must, type Paths, refreshControl } from "./run.ts";
++import { type Deps, mustRun, type Paths, refreshControl } from "./run.ts";
+ import { scrubbedEnv } from "./sandbox.ts";
+ import { parseReview, type Review, type Severity } from "./schemas.ts";
+ import { emptyStats, finalText, foldEvent, isUsageLimit, type Usage } from "./stream.ts";
+@@ -297,11 +297,11 @@ export async function runReview(
+       if (pull?.state !== "open") throw new Error(`PR #${pr} is not open`);
+       if (!FULL_SHA.test(head)) throw new Error(`PR #${pr} has no usable head sha`);
+       if (pull.base?.ref !== "main") throw new Error(`PR #${pr} is not based on main`);
+-      must(
++      mustRun(
+         exec("git", ["fetch", "-q", "origin", `pull/${pr}/head`], { cwd: paths.repo }),
+         "git fetch pr",
+       );
+-      const fetched = must(
++      const fetched = mustRun(
+         exec("git", ["rev-parse", "FETCH_HEAD"], { cwd: paths.repo }),
+         "rev-parse",
+       ).trim();
+@@ -380,7 +380,7 @@ export async function runReview(
+       for (const r of todo) result(r, "failure", `cannot tell who must review: ${required.reason}`);
+     } else {
+       // 3. The scratch tree of the PR head, hooks off, and what the diff holds.
+-      must(
++      mustRun(
+         exec(
+           "git",
+           ["-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "--detach", tree, head],
+@@ -390,7 +390,7 @@ export async function runReview(
+       );
+       built = true;
+       const range = `origin/main...${head}`;
+-      const rawModes = must(
++      const rawModes = mustRun(
+         exec("git", ["diff", "--raw", "-z", "--no-abbrev", "-M", range], { cwd: paths.repo }),
+         "git diff --raw",
+       );
+@@ -400,18 +400,18 @@ export async function runReview(
+         for (const r of todo) result(r, "failure", "symlink in the PR");
+       } else {
+         const entries = parseNameStatus(
+-          must(
++          mustRun(
+             exec("git", ["diff", "--name-status", "-M", "-z", range], { cwd: paths.repo }),
+             "git diff --name-status",
+           ),
+         );
+         const added = addedLinesByFile(
+-          must(
++          mustRun(
+             exec("git", ["diff", "-U0", "--no-color", "-M", range], { cwd: paths.repo }),
+             "git diff -U0",
+           ),
+         );
+-        const diff = must(
++        const diff = mustRun(
+           exec("git", ["diff", "--no-color", "-M", range], { cwd: paths.repo }),
+           "git diff",
+         );
+diff --git a/src/gaia/run.ts b/src/gaia/run.ts
+index 82bc361..134253f 100644
+--- a/src/gaia/run.ts
++++ b/src/gaia/run.ts
+@@ -62,7 +62,7 @@ export type Outcome =
+ 
+ export const rank = (lane: Lane) => LANES_BY_RISK.length - LANES_BY_RISK.indexOf(lane);
+ 
+-export function must(r: ReturnType<Exec>, what: string): string {
++export function mustRun(r: ReturnType<Exec>, what: string): string {
+   if (r.status !== 0)
+     throw new Error(`${what} failed: ${compressOutput(r.stderr || r.stdout, 10, 600)}`);
+   return r.stdout;
+@@ -78,21 +78,21 @@ export function backoffUntil(paths: Paths, deps: Deps): Date | undefined {
+ // Refreshes the pinned control copy of main and returns its commit.
+ export function refreshControl(paths: Paths, deps: Deps): string {
+   const { exec } = deps;
+-  must(exec("git", ["fetch", "-q", "origin"], { cwd: paths.repo }), "git fetch");
++  mustRun(exec("git", ["fetch", "-q", "origin"], { cwd: paths.repo }), "git fetch");
+   if (deps.exists(paths.control)) {
+-    must(
++    mustRun(
+       exec("git", ["checkout", "-q", "--detach", "origin/main"], { cwd: paths.control }),
+       "control update",
+     );
+   } else {
+-    must(
++    mustRun(
+       exec("git", ["worktree", "add", "-q", "--detach", paths.control, "origin/main"], {
+         cwd: paths.repo,
+       }),
+       "control create",
+     );
+   }
+-  return must(exec("git", ["rev-parse", "HEAD"], { cwd: paths.control }), "rev-parse").trim();
++  return mustRun(exec("git", ["rev-parse", "HEAD"], { cwd: paths.control }), "rev-parse").trim();
+ }
+ 
+ // A fresh worktree on the task branch, with dependencies installed. With `detachAt`
+@@ -105,7 +105,7 @@ export function createWorktree(
+   detachAt?: string,
+ ): void {
+   const { exec } = deps;
+-  must(
++  mustRun(
+     exec(
+       "git",
+       detachAt === undefined
+@@ -115,7 +115,7 @@ export function createWorktree(
+     ),
+     "worktree add",
+   );
+-  must(
++  mustRun(
+     exec("pnpm", ["install", "--frozen-lockfile", "--silent"], { cwd: worktree }),
+     "pnpm install",
+   );
+@@ -145,7 +145,7 @@ export function createPr(
+     body: string;
+   },
+ ): string | undefined {
+-  return must(
++  return mustRun(
+     deps.exec(
+       "gh",
+       [
+@@ -280,8 +280,8 @@ export async function runTask(task: Task, paths: Paths, deps: Deps): Promise<Out
+ 
+       // 5. Lane of the change, judged by the control copy's policy. Nothing from the
+       // worktree runs if the change went above the task's lane.
+-      must(exec("git", ["add", "-A"], { cwd: worktree }), "git add");
+-      const names = must(
++      mustRun(exec("git", ["add", "-A"], { cwd: worktree }), "git add");
++      const names = mustRun(
+         exec("git", ["diff", "--cached", "--name-status", "-M", "-z", "origin/main"], {
+           cwd: worktree,
+         }),
+@@ -292,7 +292,7 @@ export async function runTask(task: Task, paths: Paths, deps: Deps): Promise<Out
+         outcome = "no_changes";
+         return outcome;
+       }
+-      const patch = must(
++      const patch = mustRun(
+         exec("git", ["diff", "--cached", "-U0", "--no-color", "origin/main"], { cwd: worktree }),
+         "git diff -U0",
+       );
+@@ -340,14 +340,14 @@ export async function runTask(task: Task, paths: Paths, deps: Deps): Promise<Out
+         ZD_MODEL: task.model,
+       };
+       const hooks = `core.hooksPath=${paths.control}/githooks`;
+-      must(
++      mustRun(
+         exec("git", ["-c", hooks, "commit", "-q", "-m", `${task.function}: ${task.id}`], {
+           cwd: worktree,
+           env: botEnv,
+         }),
+         "commit",
+       );
+-      must(
++      mustRun(
+         exec("git", ["-c", hooks, "push", "-q", "-u", "origin", branch], {
+           cwd: worktree,
+           env: botEnv,

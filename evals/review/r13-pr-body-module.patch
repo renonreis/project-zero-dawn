@@ -1,0 +1,221 @@
+diff --git a/src/gaia/flow-run.ts b/src/gaia/flow-run.ts
+index 4924e6b..693211c 100644
+--- a/src/gaia/flow-run.ts
++++ b/src/gaia/flow-run.ts
+@@ -21,6 +21,7 @@ import {
+ } from "./flow.ts";
+ import { botIdentityEnv } from "./github-app.ts";
+ import { reviewOwnPr } from "./own-review.ts";
++import { oneLine, renderPrBody } from "./pr-body.ts";
+ import { loadRouting, type Routing } from "./routing.ts";
+ import {
+   backoffUntil,
+@@ -99,19 +100,6 @@ function cutBytes(text: string, max: number): string {
+ const REENTRY =
+   "Earlier stages changed the code since your last turn. Check your stage's work against the current files, fix what no longer holds, and end with the same final JSON object.";
+ 
+-// Model text goes into the PR body only, as one short line: no control characters, no
+-// backticks, and no live @mention.
+-export function oneLine(text: string, max = 300): string {
+-  const flat = text
+-    // biome-ignore lint/suspicious/noControlCharactersInRegex: strips control characters
+-    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+-    .replaceAll("`", "'")
+-    .replaceAll("@", "@​")
+-    .replace(/\s+/g, " ")
+-    .trim();
+-  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+-}
+-
+ const sumUsage = (a: Usage, b: Usage): Usage => ({
+   input: a.input + b.input,
+   output: a.output + b.output,
+@@ -615,29 +603,17 @@ export async function runFlow(
+   };
+ 
+   const modelStages = () => FEATURE_FLOW.filter((d) => d.routed);
+-  const prBody = (): string => {
+-    const lines = modelStages().map(
+-      (d) => `${d.name}: ${oneLine(states.get(d.name)?.summary ?? "no summary")}`,
+-    );
+-    return [
+-      "> **TL;DR (pt-br)**",
+-      `> - **O que é:** ${oneLine(task.goal, 500)}`,
+-      "> - **Estágios:**",
+-      ...lines.map((l) => `>   - ${l}`),
+-      `> - **Lane:** ${task.lane}`,
+-      "",
+-      "## Goal",
+-      task.goal,
+-      "",
+-      "## Stages",
+-      ...lines.map((l) => `- ${l}`),
+-      "",
+-      "## Done when (checked by GAIA)",
+-      ...task.doneWhen.map((c) => `- [x] ${c.label}`),
+-      "",
+-      `Run \`${runId}\`, spec \`${specPath}\`, flow \`feature\`, retries ${flowUsed}.`,
+-    ].join("\n");
+-  };
++  const prBody = (): string =>
++    renderPrBody({
++      goal: task.goal,
++      lane: task.lane,
++      stages: modelStages().map((d) => ({ name: d.name, summary: states.get(d.name)?.summary })),
++      doneWhen: task.doneWhen.map((c) => c.label),
++      risks: plan?.risks ?? [],
++      runId,
++      specPath,
++      retries: flowUsed,
++    });
+ 
+   // ---- F2.5: MINERVA on failure. The model reads and returns a finding; code routes it. ----
+ 
+diff --git a/src/gaia/pr-body.ts b/src/gaia/pr-body.ts
+new file mode 100644
+index 0000000..b53de9d
+--- /dev/null
++++ b/src/gaia/pr-body.ts
+@@ -0,0 +1,52 @@
++// The text of the PR that a flow run opens. Pure: the run hands in what it knows and gets the
++// body back, so the layout can be tested without a flow.
++
++// Model text goes into the PR body only, as one short line: no control characters, no
++// backticks, and no live @mention.
++export function oneLine(text: string, max = 300): string {
++  const flat = text
++    // biome-ignore lint/suspicious/noControlCharactersInRegex: strips control characters
++    .replace(/[\u0000-\u001f\u007f]+/g, " ")
++    .replaceAll("`", "'")
++    .replaceAll("@", "@​")
++    .replace(/\s+/g, " ")
++    .trim();
++  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
++}
++
++export type PrBodyInput = {
++  goal: string;
++  lane: string;
++  // One entry per model stage, in flow order. `summary` is what the stage reported.
++  stages: { name: string; summary: string | undefined }[];
++  doneWhen: string[];
++  // What the architect listed as risks. May be empty.
++  risks: string[];
++  runId: string;
++  specPath: string;
++  retries: number;
++};
++
++export function renderPrBody(input: PrBodyInput): string {
++  const lines = input.stages.map((s) => `${s.name}: ${oneLine(s.summary ?? "no summary")}`);
++  const risks = input.risks.length > 0 ? ["## Risks", ...input.risks.map((r) => `- ${r}`), ""] : [];
++  return [
++    "> **TL;DR (pt-br)**",
++    `> - **O que é:** ${oneLine(input.goal, 500)}`,
++    "> - **Estágios:**",
++    ...lines.map((l) => `>   - ${l}`),
++    `> - **Lane:** ${input.lane}`,
++    "",
++    "## Goal",
++    input.goal,
++    "",
++    "## Stages",
++    ...lines.map((l) => `- ${l}`),
++    "",
++    ...risks,
++    "## Done when (checked by GAIA)",
++    ...input.doneWhen.map((c) => `- [x] ${c}`),
++    "",
++    `Run \`${input.runId}\`, spec \`${input.specPath}\`, flow \`feature\`, retries ${input.retries}.`,
++  ].join("\n");
++}
+diff --git a/test/gaia/flow.test.ts b/test/gaia/flow.test.ts
+index 45356eb..312e034 100644
+--- a/test/gaia/flow.test.ts
++++ b/test/gaia/flow.test.ts
+@@ -11,7 +11,8 @@ import {
+   stageDef,
+   writeAllowed,
+ } from "../../src/gaia/flow.ts";
+-import { isLoadFailure, oneLine, runFlow, symlinksIn } from "../../src/gaia/flow-run.ts";
++import { isLoadFailure, runFlow, symlinksIn } from "../../src/gaia/flow-run.ts";
++import { oneLine } from "../../src/gaia/pr-body.ts";
+ import { loadRouting, parseRouting, ROUTED_STAGES } from "../../src/gaia/routing.ts";
+ import type { Deps, Exec, Paths } from "../../src/gaia/run.ts";
+ import { parseFinalMessage, parseFinding, parseStageOutput } from "../../src/gaia/schemas.ts";
+diff --git a/test/gaia/pr-body.test.ts b/test/gaia/pr-body.test.ts
+new file mode 100644
+index 0000000..0516aea
+--- /dev/null
++++ b/test/gaia/pr-body.test.ts
+@@ -0,0 +1,70 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { oneLine, renderPrBody } from "../../src/gaia/pr-body.ts";
++
++const base = {
++  goal: "Write a glossary.",
++  lane: "green",
++  stages: [
++    { name: "scope", summary: "spec written" },
++    { name: "develop", summary: "ping @someone `rm -rf`\nsecond line" },
++    { name: "test", summary: undefined },
++  ],
++  doneWhen: ["glossary exists", "links resolve"],
++  risks: [] as string[],
++  runId: "run-1",
++  specPath: "docs/specs/0001.md",
++  retries: 1,
++};
++
++test("pr body: layout without risks", () => {
++  assert.equal(
++    renderPrBody(base),
++    [
++      "> **TL;DR (pt-br)**",
++      "> - **O que é:** Write a glossary.",
++      "> - **Estágios:**",
++      ">   - scope: spec written",
++      ">   - develop: ping @​someone 'rm -rf' second line",
++      ">   - test: no summary",
++      "> - **Lane:** green",
++      "",
++      "## Goal",
++      "Write a glossary.",
++      "",
++      "## Stages",
++      "- scope: spec written",
++      "- develop: ping @​someone 'rm -rf' second line",
++      "- test: no summary",
++      "",
++      "## Done when (checked by GAIA)",
++      "- [x] glossary exists",
++      "- [x] links resolve",
++      "",
++      "Run `run-1`, spec `docs/specs/0001.md`, flow `feature`, retries 1.",
++    ].join("\n"),
++  );
++});
++
++test("pr body: the architect's risks get their own section before the done-when list", () => {
++  const body = renderPrBody({
++    ...base,
++    risks: ["a rename may miss a caller", "slow on big repos"],
++  });
++  assert.match(
++    body,
++    /## Stages\n[\s\S]*\n\n## Risks\n- a rename may miss a caller\n- slow on big repos\n\n## Done when/,
++  );
++});
++
++test("pr body: a long goal is cut in the TL;DR only", () => {
++  const body = renderPrBody({ ...base, goal: "g".repeat(600) });
++  const tldr = body.split("\n")[1] ?? "";
++  assert.equal(tldr.length, "> - **O que é:** ".length + 500);
++  assert.ok(body.includes(`## Goal\n${"g".repeat(600)}\n`));
++});
++
++test("one line: strips control characters and live mentions", () => {
++  assert.equal(oneLine("a\u0007b\n\nc"), "a b c");
++  assert.equal(oneLine("x".repeat(400), 10).length, 10);
++});

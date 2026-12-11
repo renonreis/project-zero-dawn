@@ -1,0 +1,7 @@
+{
+  "id": "r15-check-run-always-new",
+  "pin": "59f55fa7c27f846d764fe5f6e949e3b58135b1b1",
+  "expect": {
+    "kind": "clean"
+  }
+}

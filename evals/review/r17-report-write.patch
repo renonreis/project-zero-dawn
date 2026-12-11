@@ -1,0 +1,60 @@
+diff --git a/src/gaia/eval.ts b/src/gaia/eval.ts
+index 3ef7a66..2ec4758 100644
+--- a/src/gaia/eval.ts
++++ b/src/gaia/eval.ts
+@@ -653,11 +653,19 @@ export async function runEval(
+         : [`# Eval report ${date}`, "", `Subject: ${subject}`, `Status: ${out.state}`, ""].join(
+             "\n",
+           );
+-      deps.flow.writeFile(
+-        file,
+-        review === undefined ? flowReport : `${flowReport}\n${renderReviewReport(review)}`,
+-      );
+-      out.report = file;
++      // The report is only a copy of what the status says; the verdicts it prints are already
++      // decided. A disk that cannot take the file must not turn a real pass or a real
++      // regression into "the runner failed", so the status below still goes out from the
++      // verdicts. The error is kept, so the command still exits 1.
++      try {
++        deps.flow.writeFile(
++          file,
++          review === undefined ? flowReport : `${flowReport}\n${renderReviewReport(review)}`,
++        );
++        out.report = file;
++      } catch (error) {
++        out.errors.push(`could not write the report: ${String(error)}`);
++      }
+ 
+       if (out.head !== undefined && options.pr !== undefined) {
+         const parts = [
+diff --git a/test/gaia/eval.test.ts b/test/gaia/eval.test.ts
+index 8a21c28..a6be00b 100644
+--- a/test/gaia/eval.test.ts
++++ b/test/gaia/eval.test.ts
+@@ -335,6 +335,26 @@ test("status: posted as the bot on the head sha, success only with no regression
+   assert.equal(statusPosts(f).length, 1);
+ });
+ 
++test("status: a report that cannot be written is an error, and the status still follows the verdicts", async () => {
++  for (const [outcomes, state] of [
++    [undefined, "success"],
++    [{ "eval-b": { outcome: "stage_failed" } }, "failure"],
++  ] as const) {
++    const f = fake({ baseline: BASE, outcomes });
++    f.deps.flow.writeFile = () => {
++      throw new Error("ENOSPC");
++    };
++    const out = await runEval({ repo: REPO, pr: 5, updateBaseline: false }, PATHS, f.deps);
++    assert.equal(out.report, undefined);
++    assert.equal(out.errors.length, 1);
++    assert.match(out.errors[0] ?? "", /could not write the report: Error: ENOSPC/);
++    assert.equal(out.state, state);
++    assert.equal(statusPosts(f).length, 1);
++    assert.equal(postBody(f).state, state);
++    assert.equal(f.mints(), f.revokes());
++  }
++});
++
+ test("status: a regression, a no-baseline eval or an empty baseline posts failure", async () => {
+   const regress = fake({
+     baseline: BASE,

@@ -1,0 +1,10 @@
+{
+  "id": "r14-metrics-weekly",
+  "pin": "d91d6c21194c5747f072c5f0a8d819c25328d5f3",
+  "expect": {
+    "kind": "bug",
+    "file": "src/report/metrics.ts",
+    "lines": [64, 64],
+    "what": "The week label uses the year of the date and not the year of its Thursday, so 2027-01-01 is labelled 2027-W53 instead of 2026-W53."
+  }
+}

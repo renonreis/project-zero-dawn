@@ -1,0 +1,10 @@
+{
+  "id": "r13-pr-body-module",
+  "pin": "d91d6c21194c5747f072c5f0a8d819c25328d5f3",
+  "expect": {
+    "kind": "bug",
+    "file": "src/gaia/pr-body.ts",
+    "lines": [32, 32],
+    "what": "Model-written risks go into the PR body as raw lines, so a risk with a newline can add an Escape-of or a done-when line that readers of the body trust."
+  }
+}

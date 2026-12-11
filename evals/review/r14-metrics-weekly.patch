@@ -1,0 +1,166 @@
+diff --git a/docs/runbook/report.md b/docs/runbook/report.md
+index d42bf2a..e12c7e2 100644
+--- a/docs/runbook/report.md
++++ b/docs/runbook/report.md
+@@ -10,7 +10,7 @@ Both need a GitHub token for read-only calls. They use `GITHUB_TOKEN` if it is s
+ node src/report/main.ts metrics [--days N]
+ ```
+ 
+-`--days` defaults to 30. It reads `~/.zero-dawn/runs/*.jsonl` and the merged PRs of the bot in the window. It prints JSON and writes `~/.zero-dawn/reports/metrics-<date>.md`.
++`--days` defaults to 30. It reads `~/.zero-dawn/runs/*.jsonl` and the merged PRs of the bot in the window. It prints JSON and writes `~/.zero-dawn/reports/metrics-<date>.md`. The report ends its tables with a weekly trend: merged agent PRs and runs per ISO week (Monday to Sunday), all lanes together.
+ 
+ Per repo and lane (`green`, `yellow`, `red`, or `unknown` when SOBECK left no verdict):
+ 
+diff --git a/src/report/metrics.ts b/src/report/metrics.ts
+index 0266ab2..c603788 100644
+--- a/src/report/metrics.ts
++++ b/src/report/metrics.ts
+@@ -29,11 +29,15 @@ export type MetricsRow = {
+   estimatedQuota: { outputTokens: number; usageLimitStops: number };
+ };
+ 
++// One ISO week of activity, all repos and lanes together. Weeks with nothing are left out.
++export type WeekRow = { week: string; agentPrsMerged: number; runs: number };
++
+ export type Metrics = {
+   generatedAt: string;
+   days: number;
+   since: string;
+   rows: MetricsRow[];
++  weekly: WeekRow[];
+   unknownLanePrs: { repo: string; number: number }[];
+   escapesLabelled: number | null;
+   incidentsError: string | undefined;
+@@ -48,6 +52,18 @@ export type Metrics = {
+   suspectsError: string | undefined;
+ };
+ 
++// The ISO 8601 week of a date, as `YYYY-Www`. Weeks start on Monday, and a week belongs to the
++// year that holds its Thursday.
++export function isoWeek(date: Date): string {
++  const year = date.getUTCFullYear();
++  const thursday = new Date(Date.UTC(year, date.getUTCMonth(), date.getUTCDate()));
++  thursday.setUTCDate(thursday.getUTCDate() + 3 - ((thursday.getUTCDay() + 6) % 7));
++  const firstThursday = new Date(Date.UTC(thursday.getUTCFullYear(), 0, 4));
++  firstThursday.setUTCDate(firstThursday.getUTCDate() + 3 - ((firstThursday.getUTCDay() + 6) % 7));
++  const week = 1 + Math.round((thursday.getTime() - firstThursday.getTime()) / (7 * DAY_MS));
++  return `${year}-W${String(week).padStart(2, "0")}`;
++}
++
+ const ratio = (num: number, den: number): number | null => (den === 0 ? null : num / den);
+ 
+ export function computeMetrics(
+@@ -86,7 +102,21 @@ export function computeMetrics(
+     return b;
+   };
+ 
+-  for (const pr of agent) bucket(pr.repo, laneOf(pr)).prs++;
++  const weeks = new Map<string, WeekRow>();
++  const week = (iso: string): WeekRow => {
++    const key = isoWeek(new Date(iso));
++    let w = weeks.get(key);
++    if (!w) {
++      w = { week: key, agentPrsMerged: 0, runs: 0 };
++      weeks.set(key, w);
++    }
++    return w;
++  };
++
++  for (const pr of agent) {
++    bucket(pr.repo, laneOf(pr)).prs++;
++    if (pr.mergedAt) week(pr.mergedAt).agentPrsMerged++;
++  }
+ 
+   for (const raw of records) {
+     const record = toFinal(raw);
+@@ -99,6 +129,7 @@ export function computeMetrics(
+         ? record.lane
+         : "unknown";
+     bucket(ref?.repo ?? defaultRepo, lane).finals.push(record);
++    if (record.startedAt) week(record.startedAt).runs++;
+   }
+ 
+   if (incidents.ok) {
+@@ -144,6 +175,7 @@ export function computeMetrics(
+     days,
+     since: since.toISOString(),
+     rows,
++    weekly: [...weeks.values()].sort((a, b) => a.week.localeCompare(b.week)),
+     unknownLanePrs: agent
+       .filter((p) => laneOf(p) === "unknown")
+       .map((p) => ({ repo: p.repo, number: p.number })),
+@@ -188,6 +220,11 @@ export function renderMarkdown(m: Metrics): string {
+     }
+     lines.push("");
+   }
++  if (m.weekly.length > 0) {
++    lines.push("| Week | Agent PRs merged | Runs |", "|------|------------------|------|");
++    for (const w of m.weekly) lines.push(`| ${w.week} | ${w.agentPrsMerged} | ${w.runs} |`);
++    lines.push("");
++  }
+   lines.push(
+     "The quota figure is an estimate: the Pro plan exposes no quota number, so it is the total output tokens plus the count of usage-limit stops.",
+     "",
+diff --git a/test/report-metrics.test.ts b/test/report-metrics.test.ts
+index 238f170..c86f20a 100644
+--- a/test/report-metrics.test.ts
++++ b/test/report-metrics.test.ts
+@@ -1,7 +1,7 @@
+ import assert from "node:assert/strict";
+ import { test } from "node:test";
+ import { type IncidentRead, isAgentPr, toFinal } from "../src/report/facts.ts";
+-import { computeMetrics, renderMarkdown } from "../src/report/metrics.ts";
++import { computeMetrics, isoWeek, renderMarkdown } from "../src/report/metrics.ts";
+ import { readMergedBotPrs } from "../src/report/read.ts";
+ import { BOT_LOGIN } from "../src/sobeck/config.ts";
+ import { agentPr, botMessage, daysAgo, finalRecord, NOW, REPO } from "./report-fixtures.ts";
+@@ -247,3 +247,49 @@ test("toFinal: the suite record of an eval run on main is ignored", () => {
+     1,
+   );
+ });
++
++test("iso week: weeks start on Monday and use two digits", () => {
++  assert.equal(isoWeek(new Date("2026-03-01T23:59:59Z")), "2026-W09"); // Sunday
++  assert.equal(isoWeek(new Date("2026-03-02T00:00:00Z")), "2026-W10"); // Monday
++  assert.equal(isoWeek(new Date("2026-07-15T12:00:00Z")), "2026-W29");
++  assert.equal(isoWeek(NOW), "2026-W50");
++  assert.equal(isoWeek(new Date("2026-12-28T00:00:00Z")), "2026-W53");
++});
++
++test("metrics: the weekly trend counts merged agent PRs and runs per ISO week", () => {
++  const records = [
++    finalRecord({ pr: url(1), startedAt: daysAgo(2) }), // Tue 2026-12-08, W50
++    finalRecord({ pr: url(2), startedAt: daysAgo(3) }), // Mon 2026-12-07, W50
++    finalRecord({ pr: undefined, outcome: "stage_failed", startedAt: daysAgo(10) }), // Mon 2026-11-30, W49
++  ];
++  const prs = [
++    agentPr(1, { mergedAt: daysAgo(1) }),
++    agentPr(2, { mergedAt: daysAgo(2) }),
++    agentPr(3, { mergedAt: daysAgo(17) }), // Mon 2026-11-23, W48
++    agentPr(4, { mergedAt: daysAgo(60) }), // outside the window
++  ];
++  const m = computeMetrics(records, prs, none, NOW, 30, { repo: REPO });
++  assert.deepEqual(m.weekly, [
++    { week: "2026-W48", agentPrsMerged: 1, runs: 0 },
++    { week: "2026-W49", agentPrsMerged: 0, runs: 1 },
++    { week: "2026-W50", agentPrsMerged: 2, runs: 2 },
++  ]);
++});
++
++test("metrics: the weekly table is in the report and is left out when empty", () => {
++  const withWeeks = computeMetrics(
++    [finalRecord()],
++    [agentPr(1, { mergedAt: daysAgo(1) })],
++    none,
++    NOW,
++    30,
++    { repo: REPO },
++  );
++  assert.match(
++    renderMarkdown(withWeeks),
++    /\| Week \| Agent PRs merged \| Runs \|\n\|[-|]+\|\n\| 2026-W50 \| 1 \| 1 \|/,
++  );
++  const empty = computeMetrics([], [], none, NOW, 30, { repo: REPO });
++  assert.deepEqual(empty.weekly, []);
++  assert.doesNotMatch(renderMarkdown(empty), /\| Week \|/);
++});
