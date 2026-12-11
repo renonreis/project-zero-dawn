@@ -23,6 +23,8 @@ export type ClaudeRun = (opts: {
   env: NodeJS.ProcessEnv;
   wallMs: number;
   onLine: (line: string) => boolean; // return false to kill the process (cap reached)
+  // `killed` is true for any kill: the wall timer, or `onLine` returning false. So a caller
+  // checks its own cap flag before `killed` to name the cap.
 }) => Promise<{ exitCode: number; stderr: string; killed: boolean }>;
 
 export type Deps = {
@@ -274,7 +276,7 @@ export async function runTask(task: Task, paths: Paths, deps: Deps): Promise<Out
       }
       if (capHit || session.killed || stats.result?.subtype === "error_max_turns") {
         outcome = "cap_reached";
-        detail = session.killed ? "wall time" : capHit ? "output tokens" : "turns";
+        detail = capHit ? "output tokens" : session.killed ? "wall time" : "turns";
         return outcome;
       }
 

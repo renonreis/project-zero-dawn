@@ -736,7 +736,7 @@ export async function reviewSession(
       record(deps, a, attempt, undefined, st.usage);
       return {
         kind: "cap",
-        reason: ended.killed ? "wall time" : capHit ? "output tokens" : "turns",
+        reason: capHit ? "output tokens" : ended.killed ? "wall time" : "turns",
       };
     }
     const after = porcelain();

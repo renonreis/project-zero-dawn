@@ -342,7 +342,7 @@ export async function runFlow(
       throw interrupted(
         visit,
         "cap_reached",
-        session.killed ? "wall time" : capHit ? "output tokens" : `turns in ${def.name}`,
+        capHit ? "output tokens" : session.killed ? "wall time" : `turns in ${def.name}`,
       );
     }
     if (st.result?.isError) return { text: "", error: "the session ended with an error" };
@@ -797,7 +797,7 @@ export async function runFlow(
       deps.writeFile(paths.backoff, new Date(deps.now().getTime() + 60 * 60_000).toISOString());
       reason = "usage limit during the diagnosis";
     } else if (session && (capHit || session.killed || st.result?.subtype === "error_max_turns")) {
-      reason = `the diagnosis hit a cap (${session.killed ? "wall time" : capHit ? "output tokens" : "turns"})`;
+      reason = `the diagnosis hit a cap (${capHit ? "output tokens" : session.killed ? "wall time" : "turns"})`;
     } else if (session && (st.result?.isError || st.result === undefined)) {
       reason = "the diagnosis session ended with an error";
     }
